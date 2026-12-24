@@ -7,10 +7,12 @@
  *   npm run perftest             (needs Chrome or Edge; CHROME_PATH chooses one)
  *   npm run perftest -- --only phone
  *
- * The page joins a room by itself, as the game does. Views: the lobby; the whole layout from above (the
+ * The title page first (its work a frame), then a room through its Quick Join, as a player goes. Views: the lobby; the whole layout from above (the
  * lobby, the gate and the 160 x 160 ground); the whole ground built full (towers of mixed blocks, glass and
  * lamps: the faces a busy room shows) by day and at night (the lamps' halos); a 20 x 20 field of spark wire switched every
- * half second (a remesh every time). The builds are put into the browser's copy of the world only: the
+ * half second (a remesh every time); a car park with a city's things; a modern neighbourhood of the newest
+ * blocks (lit panels, glass, furniture with many faces); and last a single player map, whose world runs in a
+ * worker of the page. The builds are put into the browser's copy of the world only: the
  * test measures drawing, the server's side is the load test's. In each view the terrain settles, then the
  * camera turns slowly for 3 s while frames, draw calls and triangles are counted, with the main thread's
  * busy time per frame (Chrome's TaskDuration: script, style, GC, WebGL calls) and the longest task. Exits 1
@@ -104,8 +106,30 @@ for (const d of devices) {
     await page.eval(`(() => { localStorage.clear(); return 0 })()`)
     await page.goto(url)
     for (let i = 0; i < 240 && !(await page.eval('!!window.__game').catch(() => false)); i++) await sleep(250)
-    // the page joins a room by itself (Build Ground; walking in the lobby made on the page meanwhile: the
-    // room's takes its place, world.local off)
+    // the title page: nothing is drawn in 3D under it (its clouds are the browser's to move)
+    await page.eval(`(async () => { __game.quality.set('${d.preset}'); __game.ui.title.start(); for (let i = 0; i < 80 && !document.body.classList.contains('ready'); i++) await new Promise(r => setTimeout(r, 250)); return 0 })()`)
+    await page.send('Performance.enable')
+    const busy = async () => (await page.send('Performance.getMetrics')).metrics.find(x => x.name === 'TaskDuration').value
+    await sleep(3000)
+    if (d.mobile) await page.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+    await sleep(1000)
+    const busy0 = await busy()
+    const title = await page.eval(`new Promise(res => {
+      const f = []; let last = performance.now(), longest = 0; const t0 = last
+      const lt = new PerformanceObserver(l => { for (const e of l.getEntries()) longest = Math.max(longest, e.duration) }); lt.observe({ type: 'longtask' })
+      const step = () => { const now = performance.now(); f.push(now - last); last = now; if (now - t0 < 3000) requestAnimationFrame(step); else { lt.disconnect(); const s = f.slice(2).sort((a, b) => a - b); res({ fps: Math.round(1000 / (s.reduce((a, b) => a + b, 0) / s.length)), p95: Math.round(1000 / s[Math.floor(s.length * 0.95)]), calls: 0, tris: 0, frames: f.length, longest: Math.round(longest) }) } }
+      requestAnimationFrame(step)
+    })`)
+    title.work = Math.round((((await busy()) - busy0) * 1000) / Math.max(1, title.frames) * 10) / 10
+    rows.push({ device: `${d.name} ${d.preset}`, name: 'the title page', ...title, ok: title.fps >= 59 && title.p95 >= BUDGET.minFps && title.work <= BUDGET.workMs && title.longest <= BUDGET.longTaskMs, budget: `fps >= 60 (95 % >= ${BUDGET.minFps}), work <= ${BUDGET.workMs} ms, long task <= ${BUDGET.longTaskMs} ms` })
+    log(`  the title page: ${title.fps} fps (95 %: ${title.p95}), ${title.work} ms work a frame, longest task ${title.longest || '< 50'} ms`)
+    if (d.mobile) await page.send('Emulation.setCPUThrottlingRate', { rate: 1 })
+    // into a room by its Quick Join (walking in the lobby made on the page meanwhile: the room's takes its
+    // place, world.local off)
+    await page.eval(`(async () => {
+      const wait = async sel => { for (let i = 0; i < 80 && !document.querySelector(sel); i++) await new Promise(r => setTimeout(r, 100)); return document.querySelector(sel) }
+      document.querySelector('.tp-multi').click(); (await wait('.tp-page:not(.hidden) .tp-quick')).click(); return 0
+    })()`)
     for (let i = 0; i < 160 && !(await page.eval('__game.ui.playing && !__game.world.local && __game.network.connected && __game.terrain.isReady(__game.control.body.x, __game.control.body.z)').catch(() => false)); i++) await sleep(250)
     if (!(await page.eval('__game.ui.playing && __game.network.connected'))) throw new Error('the page did not join a room')
     await page.eval(`(async () => {
@@ -116,9 +140,7 @@ for (const d of devices) {
       G.control.setFlying(true)
       return 0
     })()`)
-    // the main thread's busy time (seconds, all tasks so far): read before and after each view
-    await page.send('Performance.enable')
-    const busy = async () => (await page.send('Performance.getMetrics')).metrics.find(x => x.name === 'TaskDuration').value
+    // (the main thread's busy time, seconds, all tasks so far: read before and after each view)
     // the phone's CPU is slowed only once the room is joined (as a phone plays it)
     if (d.mobile) await page.send('Emulation.setCPUThrottlingRate', { rate: 4 })
     // the terrain settles: no chunk newly meshed and no triangles added or taken away (remeshes done) for 1 s
@@ -168,7 +190,10 @@ for (const d of devices) {
     // 2. the whole layout from above: the lobby, the gate and the ground beyond it
     await play(`G.control.teleport(0.5, GR.GROUND_Y + 40, 10.5); G.control.camera.rotation.set(-0.45, 0, 0, 'YXZ')`)
     await measure('the ground from above')
-    // 3. the whole ground built full: towers of mixed blocks every other column (up to 20 high), glass
+    // 3. the valley's glade, with the mountain behind it (sim/valley.ts)
+    await play(`G.control.teleport(-28, GR.GROUND_Y + 9, -64); G.control.camera.rotation.set(-0.15, 0.85, 0, 'YXZ')`)
+    await measure('the valley')
+    // 4. the whole ground built full: towers of mixed blocks every other column (up to 20 high), glass
     // and lamps among them; the player just past the gate. Into the browser's world copy (only the chunks
     // it has: the ones in view; a part out of view would not be drawn either), once the land round the
     // gate is in
@@ -187,13 +212,13 @@ for (const d of devices) {
     log(`  (${await page.eval('window.__built')} blocks put on the ground, ${await page.eval('G.terrain.world.editCount')} of them in chunks the browser has)`)
     await sleep(3000)
     await measure('the ground built full (day)')
-    // 4. the same at night: the lamps glow (MEDIUM / HIGH: their halos)
+    // 5. the same at night: the lamps glow (MEDIUM / HIGH: their halos)
     await play(`G.eventKnobs.force({ timeOfDay: 'night' })`)
     await sleep(6000)
     await measure('the ground built full (night)')
     await play(`G.eventKnobs.force(null)`)
     await sleep(3000)
-    // 5. a 20 x 20 field of spark wire on the ground, switched every half second (each switch remeshes
+    // 6. a 20 x 20 field of spark wire on the ground, switched every half second (each switch remeshes
     // the chunks under it, as the server's block changes would)
     const f = await page.eval(`({ x: -10, z: GR.GROUND_Z1 - 60, y: GR.GROUND_Y + 1 })`)
     await play(`for (let x = -2; x <= 22; x++) for (let z = -2; z <= 22; z++) for (let y = 0; y < 24; y++) G.terrain.setBlock(${f.x} + x, ${f.y} + y, ${f.z} + z, 0)
@@ -203,7 +228,7 @@ for (const d of devices) {
       window.__flip = setInterval(() => { on = !on; for (let x = 0; x < 20; x++) for (let z = 0; z < 20; z++) if ((x + z) % 7 !== 3) G.terrain.setBlock(${f.x} + x, ${f.y}, ${f.z} + z, B.spark_wire_0 + (on ? 15 : 0)) }, 500)`)
     await measure('a 400-wire field being switched')
     await play(`clearInterval(window.__flip)`)
-    // 6. a city on the ground (the modern world, data/city.ts): 36 cars (12 blocks each) in a car park on
+    // 7. a city on the ground (the modern world, data/city.ts): 36 cars (12 blocks each) in a car park on
     // asphalt, and 144 city things (sofas, TVs, benches, signs, hoops...) beside it
     const c = await page.eval(`({ x: 20, z: GR.GROUND_Z1 - 110, y: GR.GROUND_Y + 1 })`)
     await page.eval(`(async () => {
@@ -224,6 +249,37 @@ for (const d of devices) {
     })()`)
     await sleep(3000)
     await measure('a city: 36 cars, 144 things')
+    // 8. a modern neighbourhood in its place: 16 houses of the newest blocks (metal panels, lit windows, glass
+    // bricks, solar roofs), each full of the things with the most faces
+    await page.eval(`(async () => {
+      const C = await import('${SIM}/content/index.ts')
+      const id = (name, facing = 0) => (C.BLOCK_DATA.find(b => b && b.name === name && (b.shape?.facing ?? 0) === facing) ?? C.BLOCK_DATA.find(b => b && b.name === name)).id
+      const T = G.terrain, x0 = ${c.x} - 10, z0 = ${c.z} - 6, y0 = ${c.y}
+      for (let x = -2; x < 56; x++) for (let z = -2; z < 48; z++) for (let y = 0; y < 22; y++) T.setBlock(x0 + x, y0 + y, z0 + z, 0)
+      const wall = ['exposed_concrete', 'white_metal_panel', 'dark_wood_cladding', 'gold_vein_marble', 'cyan_led_panel', 'glass_bricks', 'light_wood_slats', 'black_fluted_panel']
+      const things = ['aquarium', 'arcade_machine', 'bathtub', 'gaming_desk', 'dj_booth', 'treadmill', 'weight_bench', 'hot_tub', 'modern_planter', 'red_gaming_chair', 'blue_bicycle', 'wind_turbine', 'electric_scooter', 'bus_shelter', 'satellite_dish', 'coffee_machine', 'white_pendant_light', 'floating_shelf', 'white_bar_stool', 'modern_fireplace']
+      let n = 0
+      for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+        const hx = x0 + i * 13, hz = z0 + j * 11
+        for (let x = 0; x < 10; x++) for (let z = 0; z < 8; z++) for (let y = 0; y < 5; y++) {
+          const edge = x === 0 || z === 0 || x === 9 || z === 7
+          if (y === 4) T.setBlock(hx + x, y0 + y, hz + z, id((x + z) % 3 ? 'solar_roof_tiles' : 'roof_deck'))
+          else if (edge) T.setBlock(hx + x, y0 + y, hz + z, id((x + z) % 3 === 1 && y > 0 && y < 3 ? 'lit_window' : wall[(i * 4 + j) % wall.length]))
+          else if (y === 0 && (x + z) % 2) T.setBlock(hx + x, y0, hz + z, id(things[n++ % things.length], n % 4))
+        }
+        for (let x = 0; x < 10; x += 2) T.setBlock(hx + x, y0 + 5, hz + 3, id(things[n++ % things.length], n % 4))
+      }
+      G.control.teleport(x0 + 24, y0 + 14, z0 + 56); G.control.camera.rotation.set(-0.4, 0, 0, 'YXZ')
+      return n
+    })()`)
+    await sleep(3000)
+    await measure('a modern neighbourhood: 16 houses')
+    // 9. out to the title, and into a new single player map (its rules run in a worker beside the page)
+    await page.eval(`(async () => { await G.ui.exitToTitle(); await G.ui.playSolo('', 'Perf Test'); return 0 })()`)
+    for (let i = 0; i < 160 && !(await page.eval('__game.network.solo && !__game.ui.enterScreen.open && __game.terrain.isReady(__game.control.body.x, __game.control.body.z)').catch(() => false)); i++) await sleep(250)
+    if (!(await page.eval('__game.network.solo && __game.ui.playing'))) throw new Error('the single player map did not open')
+    await play(`G.control.setFlying(true); const h = GR.GROUND_GATE; G.control.teleport(h.x, h.y + 6, h.z); G.control.camera.rotation.set(-0.2, 0, 0, 'YXZ')`)
+    await measure('single player: a new map')
   } finally {
     await page.close()
   }

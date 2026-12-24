@@ -17,8 +17,8 @@ import { quality } from '../bloxity/quality'
 type Art = { title: string; sub: string; from: string; to: string; accent: string }
 /** the pictures, by the index LOBBY_BOARDS gives each face */
 const ARTS: Art[] = [
-  { title: 'BUILD YOUR OWN THING', sub: 'Through the gate: one big ground for everyone', from: '#1f6fe5', to: '#18b9c8', accent: '#ffd84d' },
-  { title: 'BUILD TOGETHER', sub: '8 players, one big ground', from: '#e4462d', to: '#f5a524', accent: '#fff4c2' },
+  { title: 'BUILD YOUR OWN THING', sub: 'Through the gate: a little world of your own', from: '#1f6fe5', to: '#18b9c8', accent: '#ffd84d' },
+  { title: 'BUILD TOGETHER', sub: '8 players, one little world', from: '#e4462d', to: '#f5a524', accent: '#fff4c2' },
   { title: 'MAKE IT BIG', sub: 'Houses, towers, cars, whole cities', from: '#7a3de6', to: '#e2459c', accent: '#ffe36b' },
   { title: 'DREAM IT. BUILD IT.', sub: 'The lobby is through the gate', from: '#129559', to: '#3fc46c', accent: '#fff7a8' }
 ]

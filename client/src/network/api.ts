@@ -4,6 +4,7 @@
  * the matchmaker (network/index.ts). Locally: the dev server (port 2567, or ?server=).
  */
 import { boxity, HOSTING_ID } from '../bloxity'
+import { getBloxityEnv } from '../bloxity/env'
 import type { GameMode } from '../saves'
 import { difficultyOf, type Difficulty } from '../../../server/src/sim/difficulty.ts'
 
@@ -18,11 +19,22 @@ export const localServerUrl = () => {
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:2567`
 }
 
+/**
+ * Boxity: the backend that belongs to the page. The platform's matchmaker (play.bloxity.io; stage names its
+ * own) tells the platform's names; the dev channel has no word from the platform, only the page's address:
+ * <id>.dev.play.bloxity.io is served by <id>.dev.host.bloxity.io, as the matchmaker sends that page's players
+ * to the dev pods. Any other page (<id>.play.bloxity.io, a domain of the game's own): prod.
+ */
+export const hostedApi = (id: string, playUrl: string, page: string) => {
+  const play = new URL(playUrl).hostname
+  return `https://${id}${page === `${id}.dev.${play}` ? '.dev' : ''}.${play.replace(/^play\./, 'host.')}`
+}
+
 /** base URL of the game server's HTTP API */
-export const apiBase = () => (HOSTING_ID ? `https://${HOSTING_ID}.host.bloxity.io` : localServerUrl().replace(/^ws/, 'http'))
+export const apiBase = () => (HOSTING_ID ? hostedApi(HOSTING_ID, getBloxityEnv().playUrl, location.hostname) : localServerUrl().replace(/^ws/, 'http'))
 
 /** a world as everyone sees it */
-export type WorldInfo = { worldId: string; publicName: string; online: number; mode?: GameMode; difficulty?: Difficulty }
+export type WorldInfo = { worldId: string; publicName: string; online: number; mode?: GameMode; difficulty?: Difficulty; /** joined with its code only (never in Browse) */ private?: boolean }
 /** a listed world's game mode (servers from before creative send none: survival) */
 export const modeOfWorld = (w: { mode?: string }): GameMode => (w.mode === 'creative' || w.mode === 'oneblock' || w.mode === 'plots' ? w.mode : 'survival')
 /** a listed world's difficulty (only Survival worlds can be Peaceful; older servers send none: normal) */
@@ -110,8 +122,8 @@ const call = async <T>(path: string, opts: { auth?: boolean | 'optional'; body?:
   return data
 }
 
-/** active worlds, most online first */
-export const browseWorlds = () => call<WorldList<WorldInfo>>('/api/worlds/browse')
+/** every public map, whoever made it: most online first, then the last played (at); more: there are more than `count` */
+export const browseWorlds = (count: number) => call<WorldList<WorldInfo & { at?: number }> & { more?: boolean }>(`/api/worlds/browse?count=${count}`)
 
 /** these worlds (unknown ids are left out) */
 export const worldInfo = (ids: string[]) => call<WorldList<WorldInfo>>(`/api/worlds/info?ids=${encodeURIComponent(ids.join(','))}`)
@@ -191,7 +203,7 @@ export const parseWorldCode = (text: string): { worldId: string; invite?: string
 }
 
 /** worlds this device played (newest first): a guest's My Worlds (no account to keep them on) */
-export type RecentWorld = { worldId: string; at: number; invite?: string }
+export type RecentWorld = { worldId: string; at: number; invite?: string; /** its name when last joined, and whether it is private (not known for ones joined before 2026-12-24) */ name?: string; private?: boolean }
 const RECENT_KEY = 'mc-recent-worlds'
 /** as many as the info call takes at once */
 const RECENT_MAX = 20
@@ -214,10 +226,10 @@ const saveRecent = (list: RecentWorld[]) => {
 }
 
 /** a world joined on this device (a private server keeps its invite code: guests need it to come back) */
-export const rememberWorld = (worldId: string, invite?: string) => {
+export const rememberWorld = (worldId: string, invite?: string, name?: string, isPrivate?: boolean) => {
   const old = recentWorlds().find(w => w.worldId === worldId)
   const code = invite ?? old?.invite
-  saveRecent([{ worldId, at: Date.now(), ...(code ? { invite: code } : {}) }, ...recentWorlds().filter(w => w.worldId !== worldId)])
+  saveRecent([{ worldId, at: Date.now(), ...(code ? { invite: code } : {}), ...(name ? { name } : {}), ...(isPrivate !== undefined ? { private: isPrivate } : {}) }, ...recentWorlds().filter(w => w.worldId !== worldId)])
 }
 
 /** take a world off this device's list */

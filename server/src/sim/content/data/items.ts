@@ -38,6 +38,8 @@ export const ITEMS: ItemData[] = [
   { id: 'leather', name: 'Leather', category: 'misc' },
   // a tamed horse wears it to be ridden
   { id: 'saddle', name: 'Saddle', category: 'misc', stack: 1 },
+  // put on water it floats there; right-click it to get in and row (sim/boats.ts)
+  { id: 'boat', name: 'Boat', category: 'misc', stack: 1, fuel: 60 },
   { id: 'wheat', name: 'Wheat', category: 'misc' },
   { id: 'bone_meal', name: 'Bone Meal', category: 'misc' },
   // content phase 2: minerals (tin smelts into ingots; the rest are used by later systems)

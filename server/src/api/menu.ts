@@ -3,7 +3,7 @@
  * the game socket always goes through the matchmaker). Any pod answers: everything is read from
  * the shared store. CORS and OPTIONS come from Colyseus's router.
  *
- *   GET  /api/worlds/browse            active worlds (played in the last 14 days), most online first
+ *   GET  /api/worlds/browse?count=60   every public map, whoever made it: most online first, then the last played
  *   GET  /api/worlds/info?ids=W01,W05  these worlds (public details)
  *   GET  /api/me/worlds                the player's worlds with their private name / pin   (token)
  *   POST /api/me/world                 { worldId, nickname?, pinned? } change those           (token)
@@ -26,7 +26,7 @@
 import { createEndpoint } from 'colyseus'
 import { deviceGuestKey, verifyGameTokenCached } from '../bloxity/auth.ts'
 import { DEFAULT_WORLD, getStore, newInviteCode, worldDifficultyOf, worldModeOf, WORLD_ID_RE, type PlayerWorldPatch, type WorldSummary } from '../persist/index.ts'
-import { GEN_GROUND, GEN_LATEST, GEN_VOID } from '../sim/worldgen.ts'
+import { GEN_LATEST, GEN_VALLEY, GEN_VOID } from '../sim/worldgen.ts'
 import { ROOM_SEATS } from '../sim/ground.ts'
 import { START_TIME } from '../sim/time.ts'
 import {
@@ -39,9 +39,11 @@ import {
   planOffers,
   queueOrder
 } from '../rooms/seats.ts'
-const BROWSE_LIMIT = 50
-/** active worlds read for Browse (sorted by online here; busy worlds are always recently active) */
-const BROWSE_SCAN = 200
+/** Browse lists the maps in pages of this many; the page asks for one page more each time (Show more) */
+const BROWSE_PAGE = 30
+const BROWSE_MAX = 990
+/** active worlds read for Quick Play */
+const ACTIVE_SCAN = 200
 const BROWSE_CACHE_MS = 3000
 const MY_WORLDS_LIMIT = 100
 const MAX_IDS = 20
@@ -90,25 +92,33 @@ const account = async (ctx: Ctx): Promise<string | Response> => {
 }
 
 /** the public view of a world */
-const publicWorld = (w: WorldSummary) => ({ worldId: w.worldId, publicName: w.publicName, online: w.online, mode: w.mode, difficulty: w.difficulty })
+const publicWorld = (w: WorldSummary) => ({ worldId: w.worldId, publicName: w.publicName, online: w.online, mode: w.mode, difficulty: w.difficulty, ...(w.private ? { private: true } : {}) })
 
 /** a nickname as stored ('' = none): no control characters or markup, 32 characters at most */
 const cleanNickname = (v: unknown) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, MAX_NICKNAME) : '')
 
-let browseCache: { at: number; body: unknown } | null = null
+/** the last answer for each count asked for */
+const browseCache = new Map<number, { at: number; body: unknown }>()
 
-const browse = createEndpoint('/api/worlds/browse', { method: 'GET' }, async () => {
-  if (browseCache && Date.now() - browseCache.at < BROWSE_CACHE_MS) return json(200, browseCache.body)
+/**
+ * Every public map (the user, 2026-12-24: "all the public maps others made, not only mine"): nothing is left
+ * out for being old or for having nobody on it. Private rooms are never listed.
+ */
+const browse = createEndpoint('/api/worlds/browse', { method: 'GET' }, async ctx => {
+  const asked = Number(queryList(ctx as Ctx, 'count')[0])
+  const count = Math.min(BROWSE_MAX, Math.max(1, Math.ceil((asked || 1) / BROWSE_PAGE)) * BROWSE_PAGE)
+  const hit = browseCache.get(count)
+  if (hit && Date.now() - hit.at < BROWSE_CACHE_MS) return json(200, hit.body)
   try {
     const store = await getStore()
-    // private servers are never listed
-    const worlds = (await store.activeWorlds(Date.now() - ACTIVE_MS, BROWSE_SCAN))
-      .filter(w => !w.private)
+    // (a map is active from the moment somebody comes in, setOnline: the busy ones are always among these)
+    const found = await store.publicWorlds(worldModeOf('plots'), count + 1)
+    const worlds = found
+      .slice(0, count)
       .sort((a, b) => b.online - a.online || b.lastActiveAt - a.lastActiveAt)
-      .slice(0, BROWSE_LIMIT)
-      .map(publicWorld)
-    const body = { maxOnline: MAX_ONLINE, publicSeats: PUBLIC_SEATS, worlds }
-    browseCache = { at: Date.now(), body }
+      .map(w => ({ ...publicWorld(w), at: w.lastActiveAt }))
+    const body = { maxOnline: MAX_ONLINE, publicSeats: PUBLIC_SEATS, worlds, more: found.length > count && count < BROWSE_MAX }
+    browseCache.set(count, { at: Date.now(), body })
     return json(200, body)
   } catch (e) {
     console.warn('[menu] browse failed:', (e as Error).message)
@@ -239,7 +249,7 @@ const busiest = async (store: MenuStore, mode: ReturnType<typeof worldModeOf>, e
   const seats = mode === 'plots' ? ROOM_SEATS : PUBLIC_SEATS
   const max = mode === 'plots' ? ROOM_SEATS : MAX_ONLINE
   // active worlds with a free public seat; a world with a queue is full for newcomers
-  const open = (await store.activeWorlds(now - ACTIVE_MS, BROWSE_SCAN)).filter(w => !w.private && w.mode === mode && !exclude.has(w.worldId) && w.online < seats)
+  const open = (await store.activeWorlds(now - ACTIVE_MS, ACTIVE_SCAN)).filter(w => !w.private && w.mode === mode && !exclude.has(w.worldId) && w.online < seats)
   const queues = open.length ? await store.queueCounts(open.map(w => w.worldId), now) : new Map<string, number>()
   const pick = open.filter(w => !queues.get(w.worldId)).sort((a, b) => b.online - a.online || b.lastActiveAt - a.lastActiveAt)[0]
   return pick ? { maxOnline: max, publicSeats: seats, ...publicWorld(pick) } : { maxOnline: max, publicSeats: seats, create: true as const }
@@ -387,7 +397,7 @@ const reserve = createEndpoint('/api/worlds/reserve', { method: 'POST' }, async 
       const ok = await store.createWorldRecord(id, {
         seed: Math.random(),
         // One Block: the void (its islands are made as players come)
-        gen: mode === 'oneblock' ? GEN_VOID : mode === 'plots' ? GEN_GROUND : GEN_LATEST,
+        gen: mode === 'oneblock' ? GEN_VOID : mode === 'plots' ? GEN_VALLEY : GEN_LATEST,
         time: START_TIME,
         furnaces: [],
         mobs: [],

@@ -256,7 +256,7 @@ for (const b of bots) {
   b.cx = NaN
   b.cz = NaN
 }
-// (the whole layout is flat: the ground, the lobby and the land round them)
+// (the meadow past the gate, where they build, is flat, like the lobby; further out they walk on through the hills)
 const eyeAt = () => GROUND_Y + 1 + 1.62
 const requestChunks = b => {
   const cx = Math.floor(b.x / CHUNK)
@@ -411,21 +411,13 @@ else {
         ready = await page.eval('!!window.__game && !!window.Legion').catch(() => false)
       }
       if (!ready) throw new Error('the game did not load')
-      // Build Ground joins a room by itself as the page loads (the busiest room with a free seat: this
-      // world, one seat free). Wait for that; join by id only if it did not happen
-      let auto = false
-      for (let i = 0; i < 60 && !auto; i++) {
-        await sleep(250)
-        auto = await page.eval(`(() => { const G = window.__game; return G.ui.playing && G.network.worldId === '${worldId}' })()`).catch(() => false)
-      }
-      const joined = auto
-        ? (await page.eval(`(() => { window.__game.quality.set('${d.preset}'); return 0 })()`), 'joined')
-        : await page.eval(`(async () => {
+      // from the title page into this world (one seat is free in it)
+      for (let i = 0; i < 60 && !(await page.eval('__game.ui.title.open').catch(() => false)); i++) await sleep(250)
+      const joined = await page.eval(`(async () => {
         const G = window.__game
-        Legion.SDK.auth.getToken = () => 'loadtest-viewer'
-        Legion.SDK.auth.getUser = () => ({ _id: 'lt_viewer', username: 'viewer' })
         G.quality.set('${d.preset}')
-        return G.ui.joinWorld({ worldId: '${worldId}', invite: '${invite}' }, { label: '${WORLD_NAME}' })
+        G.ui.title.stop()
+        return G.ui.joinWorld({ worldId: '${worldId}', invite: '${invite}' })
       })()`)
       if (joined !== 'joined') throw new Error(`could not join (${joined})`)
       for (let i = 0; i < 120; i++) {

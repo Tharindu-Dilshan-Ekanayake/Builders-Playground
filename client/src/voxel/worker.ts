@@ -4,15 +4,16 @@
  *
  * Main -> worker: init {seed, gen, version, cut, grass, lod}, centre {cx, cz},
  *   want {chunks: [{cx, cz, mesh, edits}]}, drop {keys}, edit {x, y, z, id, urgent}, grass {show}, flowers {on}, lod {chunks},
- *   remake {cx, cz, edits} (a chunk made again in place with all its edits)
+ *   remake {cx, cz, edits} (a chunk made again in place with all its edits), hold {on} (nothing meshed for
+ *   now, only made: a room's builds are coming in), left {id} (how much is still to do: answered)
  *   (urgent: the player's own edit - remeshed first, no burst delay, its region sent at once)
  * Worker -> main: data {cx, cz, data}, mesh {cx, cz, vis} (a chunk's mesh is ready: its cave-culling
- *   table), region / patch (regions.ts)
+ *   table), region / patch (regions.ts), left {id, n}
  */
 import { generateChunk } from '../../../server/src/sim/worldgen.ts'
 import { CHUNK_VOLUME, chunkKey, blockIndex } from '../../../server/src/sim/voxel.ts'
 import { CHUNK } from '../../../server/src/sim/constants.ts'
-import { GEN_GROUND } from '../../../server/src/sim/gens.ts'
+import { isGroundGen } from '../../../server/src/sim/gens.ts'
 import { GROUND_LOOK_SEED, chunkInLayout } from '../../../server/src/sim/ground.ts'
 import { meshChunk, setCutoutTiles, setHideGrass, shapeOf } from './mesher'
 import { atlasPixels, cutoutOf, paintAllSteps } from './atlasPaint'
@@ -35,6 +36,10 @@ type Msg =
   | { type: 'atlas' }
   /** a chunk made again with these edits (all of them): the room's builds over the lobby walked in before it was joined, or edits lost over a reconnect */
   | { type: 'remake'; cx: number; cz: number; edits: [number, number][] }
+  /** behind the world-entering screen, a room's builds on their way: chunks are made but not meshed until all are in (each meshed once, not again for every neighbour) */
+  | { type: 'hold'; on: boolean }
+  /** the world-entering screen's question: the chunks still to be made and meshed (answered between two slices of work, after the regions of all that is done) */
+  | { type: 'left'; id: number }
 
 const APRON = 8
 let seed = 0
@@ -56,6 +61,9 @@ const REMESH_GAP_MS = 150
 const lastMeshed = new Map<number, number>()
 let wakeTimer: ReturnType<typeof setTimeout> | 0 = 0
 const pendingEdits = new Map<number, [number, number][]>()
+/** chunks to mesh again because a room's builds came in (remake): part of what is left */
+const remade = new Set<number>()
+let hold = false
 /**
  * chunks to remesh for the player's own edit (placing, breaking, using a door): first, without the
  * REMESH_GAP_MS wait, and their regions sent at once (the gaps are for circuits and flowing water)
@@ -116,13 +124,15 @@ self.onmessage = (e: MessageEvent<Msg>) => {
     seed = m.seed
     gen = m.gen
     genOptions = { version: m.version || 1 }
-    layoutOnly = genOptions.version === GEN_GROUND
+    layoutOnly = isGroundGen(genOptions.version)
     data.clear()
     wanted.clear()
     meshed.clear()
     dirty.clear()
     lastMeshed.clear()
     pendingEdits.clear()
+    remade.clear()
+    hold = false
     regions.clear()
   } else if (m.type === 'centre') {
     centreX = m.cx
@@ -136,6 +146,7 @@ self.onmessage = (e: MessageEvent<Msg>) => {
       if (!prev && c.edits.length) pendingEdits.set(key, c.edits)
       if (!c.mesh) {
         meshed.delete(key)
+        remade.delete(key)
         regions.remove(key)
       }
     }
@@ -148,6 +159,7 @@ self.onmessage = (e: MessageEvent<Msg>) => {
       lastMeshed.delete(key)
       pendingEdits.delete(key)
       urgentChunks.delete(key)
+      remade.delete(key)
       farChunks.delete(key)
       flowerChunks.delete(key)
       regions.remove(key)
@@ -185,10 +197,22 @@ self.onmessage = (e: MessageEvent<Msg>) => {
         for (let dz = -1; dz <= 1; dz++)
           for (let dx = -1; dx <= 1; dx++) {
             const k = chunkKey(m.cx + dx, m.cz + dz)
-            if (meshed.has(k)) dirty.add(k)
+            if (!meshed.has(k)) continue
+            dirty.add(k)
+            remade.add(k)
           }
       }
     }
+  } else if (m.type === 'hold') {
+    hold = m.on
+  } else if (m.type === 'left') {
+    let n = remade.size
+    for (const [key, w] of wanted) {
+      if (!data.has(key)) n++
+      if (w.mesh && !meshed.has(key)) n++
+    }
+    post({ type: 'left', gen, id: m.id, n })
+    return
   }
   schedule()
 }
@@ -260,6 +284,7 @@ const mesh = (key: number, w: Want) => {
   else flowerChunks.delete(key)
   meshed.add(key)
   dirty.delete(key)
+  remade.delete(key)
   lastMeshed.set(key, performance.now())
   if (urgentChunks.delete(key)) {
     regions.urge(regionKeyOf(w.cx, w.cz))
@@ -286,9 +311,11 @@ const step = () => {
     const w = wanted.get(key)
     if (!w || !w.mesh) {
       dirty.delete(key)
+      remade.delete(key)
       urgentChunks.delete(key)
       continue
     }
+    if (hold) continue
     // the player's own edit: before anything else, never held back
     const urgent = urgentChunks.has(key)
     // remeshed a moment ago: later (one remesh for the rest of the burst)
@@ -327,13 +354,14 @@ const step = () => {
   // drawn as soon as the chunks it is made from are in, then the land further out (all the chunks out
   // to the view distance and beyond used to be made first: a new world's first view came 0.7 s after the
   // player's own ground on a fast computer, the player standing in an empty sky meanwhile)
-  for (const [key, w] of wanted) {
-    if (!w.mesh || meshed.has(key)) continue
-    const d = dist(w)
-    if (d >= bestD || d > makeD || !neighboursReady(w.cx, w.cz)) continue
-    bestD = d
-    best = [key, w]
-  }
+  if (!hold)
+    for (const [key, w] of wanted) {
+      if (!w.mesh || meshed.has(key)) continue
+      const d = dist(w)
+      if (d >= bestD || d > makeD || !neighboursReady(w.cx, w.cz)) continue
+      bestD = d
+      best = [key, w]
+    }
   if (best) {
     mesh(best[0], best[1])
     return true

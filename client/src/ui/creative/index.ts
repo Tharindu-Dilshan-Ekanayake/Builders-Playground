@@ -4,17 +4,19 @@ import { allItems, getItem, type ItemDef } from '../../items'
 import { BLOCK_DATA, ITEM_REGISTRY, WOODS } from '../../../../server/src/sim/content/index.ts'
 import { COLORS } from '../../../../server/src/sim/content/data/building.ts'
 import { CITY_ITEMS } from '../../../../server/src/sim/content/data/city.ts'
+import { NEW_ITEMS } from '../../../../server/src/sim/content/data/modern.ts'
 import { GARDEN_ITEMS, HOME_ITEMS, PAINTED_ITEMS, STREET_ITEMS } from '../../../../server/src/sim/content/data/paint.ts'
 import { renderSlot } from '../hotbar'
 
 /**
  * The tabs of a build game (2026-12-16: "colours for every block, lots of things in the inventory"): the
- * city, painted blocks in every colour, the home, the garden first; no tools, weapons, armour, food or
+ * newest modern things, the city, painted blocks in every colour, the home, the garden first; no tools, weapons, armour, food or
  * potions (nothing to fight or eat on the Build Ground: those items are not listed at all)
  */
-type Tab = 'modern' | 'paint' | 'home' | 'garden' | 'natural' | 'wood' | 'colours' | 'stone' | 'decor' | 'redstone' | 'misc' | 'all'
-const TABS: Tab[] = ['modern', 'paint', 'home', 'garden', 'natural', 'wood', 'colours', 'stone', 'decor', 'redstone', 'misc', 'all']
+type Tab = 'new' | 'modern' | 'paint' | 'home' | 'garden' | 'natural' | 'wood' | 'colours' | 'stone' | 'decor' | 'redstone' | 'misc' | 'all'
+const TABS: Tab[] = ['new', 'modern', 'paint', 'home', 'garden', 'natural', 'wood', 'colours', 'stone', 'decor', 'redstone', 'misc', 'all']
 const TAB_LABELS: Record<Tab, string> = {
+  new: 'New Modern Blocks',
   modern: 'Modern City',
   paint: 'Painted Blocks',
   home: 'Home & Furniture',
@@ -30,6 +32,7 @@ const TAB_LABELS: Record<Tab, string> = {
 }
 /** a picture for each tab (an item of that kind; else the tab's first item) */
 const TAB_ICONS: Partial<Record<Tab, string>> = {
+  new: 'neon_grid_floor',
   modern: 'red_car',
   paint: 'light_blue_painted_planks',
   home: 'blue_couch',
@@ -66,6 +69,8 @@ const ICON_MS = 4
 const CITY_ORDER = new Map([...CITY_ITEMS, ...STREET_ITEMS].map((id, i) => [id, i]))
 /** data/paint.ts: the painted blocks, the home, the garden, each in its own order */
 const ORDERED: [Tab, Map<string, number>][] = [
+  // (the boat first: a thing to look for, not a block)
+  ['new', new Map(['boat', ...NEW_ITEMS].map((id, i) => [id, i]))],
   ['modern', CITY_ORDER],
   ['paint', new Map(PAINTED_ITEMS.map((id, i) => [id, i]))],
   ['home', new Map(HOME_ITEMS.map((id, i) => [id, i]))],
@@ -163,7 +168,7 @@ export default class CreativePane {
   private search: HTMLInputElement
   private empty: HTMLElement
   private tabName: HTMLElement
-  private tab: Tab = 'modern'
+  private tab: Tab = 'new'
   private tabEls = new Map<Tab, HTMLElement>()
   private slots: { el: HTMLElement; def: ItemDef; name: string; tab: Tab }[] = []
   private defOf = new WeakMap<HTMLElement, ItemDef>()

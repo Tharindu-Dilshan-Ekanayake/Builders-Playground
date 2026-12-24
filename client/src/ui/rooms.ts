@@ -1,44 +1,29 @@
 /**
- * Build Ground's ways in, remembered on this device: Play (a public room with others), the player's own
- * private room (Play Alone / With Friends: its code kept for each identity, a guest's and each account's
- * own), and a friend's room an invite link opened the game for.
+ * Ways into a room kept or given outside the title page: the room an invite link opened the game for, and
+ * the private room a player made before the title page kept a list of them (its code, for each identity).
  */
 import { boxity } from '../bloxity'
 import { parseWorldCode } from '../network/api'
 
-const MY_ROOM_KEY = 'minebuild.myRoom'
-const LAST_PLAY_KEY = 'minebuild.lastPlay'
-const who = () => boxity.getUser()?._id ?? 'guest'
-const read = (key: string) => {
+/** the private room made here before 2026-12-24 ("W05-7KQ"; '' : none), so that it stays in the list */
+export const oldPrivateRoom = () => {
   try {
-    return localStorage.getItem(key) ?? ''
+    const v = localStorage.getItem(`minebuild.myRoom:${boxity.getUser()?._id ?? 'guest'}`) ?? ''
+    return parseWorldCode(v)?.invite ? v : ''
   } catch {
     return ''
   }
 }
-const save = (key: string, value: string) => {
+export const forgetOldPrivateRoom = () => {
   try {
-    if (value) localStorage.setItem(key, value)
-    else localStorage.removeItem(key)
+    localStorage.removeItem(`minebuild.myRoom:${boxity.getUser()?._id ?? 'guest'}`)
   } catch {
-    /* no storage: for this visit only */
+    /* no storage */
   }
 }
 
-/** the player's own private room's code ("W05-7KQ"; '' : none kept here) */
-export const myRoom = () => {
-  const v = read(`${MY_ROOM_KEY}:${who()}`)
-  return parseWorldCode(v)?.invite ? v : ''
-}
-export const setMyRoom = (code: string) => save(`${MY_ROOM_KEY}:${who()}`, code)
-
-/** how the player came in last: the next load goes straight back the same way */
-export type PlayKind = 'public' | 'mine'
-export const lastPlay = (): PlayKind => (read(LAST_PLAY_KEY) === 'mine' ? 'mine' : 'public')
-export const setLastPlay = (kind: PlayKind) => save(LAST_PLAY_KEY, kind)
-
-/** the way in as the page starts is Quick Play's: no invite link, no Boxity Join button (?roomId=), and not the player's own room last */
-export const publicWayIn = () => !linkedRoom() && !new URLSearchParams(location.search).get('roomId') && lastPlay() === 'public'
+/** the page was opened for a room (an invite link, Boxity's Join button): it goes straight there, past the title */
+export const openedForRoom = () => !!linkedRoom() || !!new URLSearchParams(location.search).get('roomId')
 
 /** the room an invite link opened the game for (?join=W05-7KQ, or ?ref= from Boxity's link); null none */
 export const linkedRoom = () => {

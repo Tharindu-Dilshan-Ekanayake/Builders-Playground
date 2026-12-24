@@ -366,7 +366,7 @@ export type MobData = {
   shear?: { item: string; min: number; max: number; regrow: number }
 }
 
-export type MobAI = 'melee' | 'archer' | 'boomer' | 'spider' | 'gloop' | 'passive' | 'wolf' | 'cat' | 'flyer' | 'townsfolk' | 'hexer' | 'hag' | 'cart' | 'wyrm'
+export type MobAI = 'melee' | 'archer' | 'boomer' | 'spider' | 'gloop' | 'passive' | 'wolf' | 'cat' | 'flyer' | 'townsfolk' | 'hexer' | 'hag' | 'cart' | 'boat' | 'wyrm'
 export type BiomeName =
   | 'ocean'
   | 'beach'

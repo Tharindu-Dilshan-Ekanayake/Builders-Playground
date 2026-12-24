@@ -253,6 +253,31 @@ const CART_PARTS: Part[] = [
   { size: [12, 8, 2], uv: [64, 0], pivot: [0, 8, 8] },
   ...[-1, 1].flatMap(sx => [-1, 1].map(sz => ({ size: [2, 4, 4] as [number, number, number], uv: [64, 12] as [number, number], pivot: [sx * 7.5, 2, sz * 5.5] as [number, number, number] })))
 ]
+/**
+ * a boat (its bow +z): a thick floor whose top is just over the water (BOAT_DRAFT, sim/boats.ts: no water
+ * shows inside), planked sides coming together at the bow, two seats, and a pair of oars that swing about
+ * the rowlocks as it is rowed
+ */
+const BOAT_PARTS: Part[] = [
+  { size: [14, 4, 24], uv: [0, 0], pivot: [0, 2, -1] },
+  { size: [2, 8, 26], uv: [0, 28], pivot: [-8, 6, 0] },
+  { size: [2, 8, 26], uv: [0, 28], pivot: [8, 6, 0] },
+  { size: [14, 8, 2], uv: [56, 28], pivot: [0, 6, -12] },
+  // the bow: two short sides turned in, a post where they meet, its floor in two steps
+  { size: [2, 8, 11], uv: [56, 38], pivot: [-4.2, 6, 15.6], rot: [0, 0.93, 0] },
+  { size: [2, 8, 11], uv: [56, 38], pivot: [4.2, 6, 15.6], rot: [0, -0.93, 0] },
+  { size: [2, 10, 2], uv: [90, 28], pivot: [0, 7, 19] },
+  { size: [12, 4, 3], uv: [82, 40], pivot: [0, 2, 12.5] },
+  { size: [6, 4, 3], uv: [82, 47], pivot: [0, 2, 15.5] },
+  // the seats: the rower's in the middle, one at the stern
+  { size: [14, 2, 5], uv: [0, 62], pivot: [0, 6, -1] },
+  { size: [14, 2, 4], uv: [0, 62], pivot: [0, 6, -9] },
+  // the oars: shaft and blade, each side
+  ...[-1, 1].flatMap(s => [
+    { size: [18, 1, 1] as [number, number, number], uv: [40, 62] as [number, number], pivot: [s * 9, 10.5, 4] as [number, number, number], offset: [s * 5, 0, 0] as [number, number, number], rot: [0, 0, s * -0.5] as [number, number, number], swing: s * 0.5, swingY: true },
+    { size: [6, 1, 3] as [number, number, number], uv: [40, 66] as [number, number], pivot: [s * 9, 10.5, 4] as [number, number, number], offset: [s * 15, 0, 0] as [number, number, number], rot: [0, 0, s * -0.5] as [number, number, number], swing: s * 0.5, swingY: true }
+  ])
+]
 const ROBE_BODY: Part[] = [
   { size: [8, 8, 8], uv: [0, 0], pivot: [0, 28, 0] },
   { size: [2, 2, 1], uv: [32, 0], pivot: [0, 27, 4.5] },
@@ -471,6 +496,8 @@ export const MOB_MODELS: Record<string, MobModel> = {
   27: { texSize: [[128, 64]], parts: CART_PARTS },
   28: { texSize: [[128, 64]], painter: '27', parts: [...CART_PARTS, { size: [12, 12, 12], uv: [64, 24], pivot: [0, 10, 0] }] },
   29: { texSize: [[128, 64]], painter: '27', parts: [...CART_PARTS, { size: [14, 6, 14], uv: [64, 24], pivot: [0, 14, 0] }, { size: [8, 5, 8], uv: [64, 48], pivot: [0, 8.5, 0] }] },
+  // a boat (128x128)
+  35: { texSize: [[128, 128]], parts: BOAT_PARTS },
   // ---- content phase 12
   // voidstalker (64x64): very tall and thin, long arms and legs, violet eyes
   30: {

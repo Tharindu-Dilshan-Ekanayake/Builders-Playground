@@ -59,7 +59,8 @@ import { DIRS } from '../../../server/src/sim/shapes.ts'
 import { FURNACE_BASE, LIQUID, isCampfire, isContainer, isLadder } from '../../../server/src/sim/blocks.ts'
 import type { ItemStack } from '../inventory'
 import { actionsOfEvent, type Action } from '../keybinds'
-import { waterPush } from '../../../server/src/sim/water.ts'
+import { isWater, waterPush } from '../../../server/src/sim/water.ts'
+import { boatSpot } from '../../../server/src/sim/boats.ts'
 
 const GRAVITY = 32
 /** footsteps on a ladder: a rung every this far (up, down or across), like the classic games */
@@ -115,6 +116,8 @@ const CENTER = new THREE.Vector2(0, 0)
 /** touch aim assist: the view turns towards the creature struck (reused, no allocation) */
 const turnEuler = new THREE.Euler(0, 0, 0, 'YXZ')
 const look = new THREE.Vector3()
+/** the way a rider pushes (reused each frame) */
+const ridePush: [number, number] = [0, 0]
 /** a 2 x 2 painting's other parts (bigPaintingParts) */
 const partsTmp: number[] = []
 
@@ -244,9 +247,11 @@ export default class Control {
   onEditSign: ((x: number, y: number, z: number) => void) | null = null
   onOpenBackpack: (() => void) | null = null
   onOpenChest: ((x: number, y: number, z: number) => void) | null = null
-  /** content phase 11: a cart item used on a rail; riding a cart (where it is: the world sets it each frame) */
+  /** content phase 11: a cart item used on a rail, a boat on water; riding one (where it is: the world sets it each frame) */
   onPlaceCart: ((x: number, y: number, z: number) => void) | null = null
-  riding: { x: number; y: number; z: number } | null = null
+  riding: { x: number; y: number; z: number; boat: boolean } | null = null
+  /** a boat did not fit where it was put */
+  onNoRoom: (() => void) | null = null
   /**
    * the other players near, solid to us (multiplayer; main wires the remote players' list): for each of
    * the first `count`, x, feet, z and height
@@ -259,6 +264,8 @@ export default class Control {
   private jumpWas = false
   onRidePush: ((push: [number, number] | null) => void) | null = null
   onDismount: (() => void) | null = null
+  /** moved away (the lobby button, a respawn) while riding: it is left behind at once */
+  onLeaveRide: (() => void) | null = null
   /** right-click a bed (respawn point, sleep at night) */
   /** right-click a block with a hoe / bone meal: true when something happened */
   onUse: ((x: number, y: number, z: number) => boolean) | null = null
@@ -628,6 +635,45 @@ export default class Control {
     return null
   }
 
+  /**
+   * Where the held boat goes: the first water along the view, else on top of the ground looked at. True
+   * when something was looked at (put down, or refused with a word)
+   */
+  private putBoat() {
+    const t = this.target
+    this.camera.getWorldDirection(look)
+    const eye = this.camera.position
+    const far = t.valid ? t.distance : REACH
+    let x = t.x
+    let y = t.y + 1
+    let z = t.z
+    let found = t.valid && t.ny === 1
+    for (let d = 0.2; d <= far; d += 0.1) {
+      const cx = Math.floor(eye.x + look.x * d)
+      const cy = Math.floor(eye.y + look.y * d)
+      const cz = Math.floor(eye.z + look.z * d)
+      if (!isWater(this.terrain.getBlock(cx, cy, cz))) continue
+      x = cx
+      y = cy
+      z = cz
+      found = true
+      break
+    }
+    if (!found) return
+    if (this.mayEdit && !this.mayEdit(x, z)) {
+      this.onRefused?.()
+      return
+    }
+    if (!boatSpot(this.boatWorld, x, y, z)) {
+      this.onNoRoom?.()
+      return
+    }
+    this.onPlaceCart?.(x, y, z)
+    this.audio.playSound('wood')
+    this.onSwing?.()
+  }
+  private boatWorld = { getBlock: (x: number, y: number, z: number) => this.terrain.getBlock(x, y, z), isSolid: (x: number, y: number, z: number) => SOLID[this.terrain.getBlock(x, y, z)] === 1 }
+
   /** a footstep on what the body stands on (`loud`, `rate`: a landing's thud); nothing under it: none */
   private footstep(b: Body, loud: number, rate: number) {
     const kind = stepKindOf(supportBlock(this.terrain, b.x, b.y, b.z))
@@ -846,6 +892,11 @@ export default class Control {
         this.audio.playSound('stone')
         this.onSwing?.()
       }
+      return
+    }
+    // a boat goes onto the water looked at (not while sitting in one: Use held down would put another ahead)
+    if (def?.id === 'boat') {
+      if (!this.riding) this.putBoat()
       return
     }
     // buckets: scoop up the water / lava looked at (or a full cauldron), or pour (into a cauldron, else beside the block)
@@ -1283,6 +1334,7 @@ export default class Control {
     const b = this.body
     const far = Math.abs(x - b.x) > FAR_JUMP || Math.abs(z - b.z) > FAR_JUMP
     this.sitting = null
+    if (this.riding) this.onLeaveRide?.()
     b.x = x
     b.y = y
     b.z = z
@@ -1648,8 +1700,10 @@ export default class Control {
       this.survival.tick(dt)
       return
     }
-    // riding a cart: the body goes with it; forward pushes it the way the player looks, sneak gets off
+    // riding a cart: the body goes with it; forward pushes it the way the player looks, sneak gets off. A
+    // boat is rowed any way one walks, and jump gets out of it too
     if (this.riding) {
+      const boat = this.riding.boat
       const b = this.body
       b.x = this.riding.x
       b.y = this.riding.y + 0.35
@@ -1659,11 +1713,20 @@ export default class Control {
       this.fallStart = b.y
       this.stepOffset = 0
       this.syncCamera()
+      // out of the water, however wet the player got in
+      this.inWater = this.inLava = this.eyeInLava = false
+      this.eyeInWater = liquidAt(this.terrain, b.x, this.camera.position.y, b.z) === 1
       this.camera.getWorldDirection(look)
       const l = Math.hypot(look.x, look.z) || 1
-      this.onRidePush?.(this.keys.forward ? [look.x / l, look.z / l] : null)
-      if (this.keys.sneak) {
-        this.keys.sneak = false
+      const k = this.keys
+      const ahead = (k.forward ? 1 : 0) - (boat && k.back ? 1 : 0)
+      const right = boat ? (k.right ? 1 : 0) - (k.left ? 1 : 0) : 0
+      const n = l * (ahead && right ? Math.SQRT2 : 1)
+      ridePush[0] = (look.x * ahead - look.z * right) / n
+      ridePush[1] = (look.z * ahead + look.x * right) / n
+      this.onRidePush?.(ahead || right ? ridePush : null)
+      if (k.sneak || (boat && k.jump)) {
+        k.sneak = k.jump = false
         this.onDismount?.()
       }
       this.updateTarget()

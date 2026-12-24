@@ -228,12 +228,14 @@ export interface Store {
   createWorldRecord(worldId: string, rec: WorldRecord): Promise<boolean>
   /** Hand a guest's progress to an account once: marks it used and returns it (null if none / used). */
   claimGuest(worldId: string, guestKey: string, accountKey: string): Promise<PlayerRecord | null>
-  /** players online in a world (written by its room while it holds the lease); leftAt: a player just left */
+  /** players online in a world (written by its room while it holds the lease), which makes it active now; leftAt: a player just left */
   setOnline(worldId: string, owner: string, online: number, leftAt?: number): Promise<void>
   /** these worlds (unknown ids are left out) */
   worldSummaries(ids: string[]): Promise<WorldSummary[]>
   /** worlds played since `since` (ms), most recently active first */
   activeWorlds(since: number, limit: number): Promise<WorldSummary[]>
+  /** every public map of this mode, whoever made it and however long ago it was played, most recently active first */
+  publicWorlds(mode: WorldMode, limit: number): Promise<WorldSummary[]>
   /** the world each live room runs (rooms not found are left out) */
   worldsOfRooms(roomIds: string[]): Promise<Map<string, WorldSummary>>
   /** the worlds this player has progress in, with their private details */

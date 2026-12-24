@@ -29,7 +29,7 @@ export const NOT_OBTAINABLE: Record<string, string> = {
   basalt_jade_ore: 'jade forms only in mountains, above the basalt layer'
 }
 /** items used in ways recipes and trades do not show (ammunition, buckets, bottles, the anvil, rails) */
-const SPECIAL_USES = new Set(['arrow', 'backpack', 'bucket', 'water_bucket', 'lava_bucket', 'milk_bucket', 'glass_bottle', 'water_bottle', 'enchanted_book', 'minecart', 'chest_minecart', 'funnel_minecart', 'saddle'])
+const SPECIAL_USES = new Set(['arrow', 'backpack', 'bucket', 'water_bucket', 'lava_bucket', 'milk_bucket', 'glass_bottle', 'water_bottle', 'enchanted_book', 'minecart', 'chest_minecart', 'funnel_minecart', 'saddle', 'boat'])
 
 export type Coverage = {
   /** items no way of play gives */

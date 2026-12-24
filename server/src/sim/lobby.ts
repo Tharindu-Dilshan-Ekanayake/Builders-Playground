@@ -2,18 +2,18 @@
  * The lobby (the user, 2026-12-16: "make the lobby beautiful", then "big boards with banners like BUILD
  * YOUR OWN THING; take the needless things out", then "more beautiful: take the pond out of the middle",
  * then "make the lobby smaller": 32 x 24 blocks; then "light the lobby well at night", and no walk out into
- * the empty sky):
+ * the empty sky; 2026-12-24: "take the grass, flowers and plants out": lawns, no flower beds):
  * the square everyone comes into, built by the world's generator (sim/worldgen.ts generateGround) and
  * never changed by players. The middle is open: nothing stands between the spawn and the gate.
  *
  *              the gate, a big board over it ("BUILD YOUR OWN THING"), the Build Ground beyond
  *   +-----------------+--------------------+-----------------+
- *   | garden:         | flower beds either | garden:         |
- *   |  a board on the |  side of the walk  |  a board on the |
- *   |  kerb, a hedged |   a marble star,   |  kerb, a hedged |
- *   |  flower bed     |   * spawn on it    |  flower bed     |
+ *   | garden:         | a lawn either side | garden:         |
+ *   |  a board on the |  of the walk       |  a board on the |
+ *   |  kerb, a tree   |   a marble star,   |  kerb, a tree   |
+ *   |  on the lawn    |   * spawn on it    |  on the lawn    |
  *   +-----------------+--------------------+-----------------+
- *   |  garden: corner trees, flower beds, the walk down the middle to a seat   |
+ *   |  garden: corner trees, lawns, the walk down the middle to a seat         |
  *   +--------------------------------------------------------+
  *
  * The two sides mirror each other (x -> -1 - x). The boards are blocks here (posts and a panel); the
@@ -21,7 +21,7 @@
  * Everything is listed once at start (a few hundred blocks) by chunk, so generating a chunk only copies
  * its own.
  */
-import { BLOCK_DATA, FLOWERS } from './content/index.ts'
+import { BLOCK_DATA } from './content/index.ts'
 import { B } from './content/ids.ts'
 import { CHUNK } from './constants.ts'
 import { GROUND_Y, GROUND_Z1, LOBBY_HALF_X, LOBBY_SPAWN, LOBBY_Z0, LOBBY_Z1, PATH_HALF } from './ground.ts'
@@ -61,14 +61,11 @@ const STAR_LIGHT = block('white_glow_lamp')
 const HEDGE = B.oak_leaves
 const POST = block('steel_beam')
 const PANEL = block('white_concrete')
-const flower = (id: string) => FLOWERS.find(f => f.id === id)!.block
-/** flower colours for the beds, in the order their stripes repeat */
-const BED_COLOURS = ['rose', 'buttercup', 'lavender', 'daisy', 'marigold', 'bluebell'].map(flower)
 
 /** the zones (inclusive), inside the plaza's kerb */
 const WEST = { x0: -LOBBY_HALF_X + 1, x1: -9, z0: LOBBY_Z0 + 1, z1: 7 }
 const GARDEN_Z0 = 8
-/** the flower beds either side of the walk to the gate (west one; the east mirrors it) */
+/** the lawns either side of the walk to the gate (west one; the east mirrors it) */
 const AVENUE = { x0: -6, x1: -4, z0: -10, z1: -7 }
 type Area = { x0: number; x1: number; z0: number; z1: number }
 const inside = (a: Area, x: number, z: number) => x >= a.x0 && x <= a.x1 && z >= a.z0 && z <= a.z1
@@ -106,7 +103,7 @@ export const lobbyFloor = (x: number, z: number): number => {
   // the side gardens and the garden along the south kerb: grass (the walk through the south one)
   if (inside(WEST, west(x), z)) return B.grass_block
   if (z >= GARDEN_Z0) return walk(x) ? TRAVERTINE : B.grass_block
-  // the beds along the walk to the gate, the star where everyone comes in
+  // the lawns along the walk to the gate, the star where everyone comes in
   if (inside(AVENUE, west(x), z)) return B.grass_block
   const s = star(x, z)
   if (s) return s
@@ -179,26 +176,9 @@ const tree = (x: number, z: number, birch: boolean) => {
   put(x, Y + 7, z, leaves)
   for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) taken.add(`${x + dx},${z + dz}`)
 }
-/** a flower bed: stripes of colour (along x or z), one flower a cell */
-const bed = (a: Area, alongX: boolean, shift = 0) => {
-  for (let x = a.x0; x <= a.x1; x++)
-    for (let z = a.z0; z <= a.z1; z++) {
-      taken.add(`${x},${z}`)
-      put(x, Y + 1, z, BED_COLOURS[(((alongX ? x : z) + shift) % BED_COLOURS.length + BED_COLOURS.length) % BED_COLOURS.length])
-    }
-}
-/** both sides: `fn` gets x on the west side and its mirror on the east */
-const mirrored = (fn: (x: number, east: boolean) => void) => {
-  fn(0, false)
-  fn(0, true)
-}
-const mx = (x: number, east: boolean) => (east ? -1 - x : x)
 
-// ---- the middle: open from the spawn to the gate; low flower beds along the walk (nothing tall: the
-// gate and its board stay in view), a few benches either side of the star looking at it
-mirrored((_, east) => {
-  bed({ x0: Math.min(mx(AVENUE.x0, east), mx(AVENUE.x1, east)), x1: Math.max(mx(AVENUE.x0, east), mx(AVENUE.x1, east)), z0: AVENUE.z0, z1: AVENUE.z1 }, false, east ? 3 : 0)
-})
+// ---- the middle: open from the spawn to the gate (nothing tall: the gate and its board stay in view), a few
+// benches either side of the star looking at it
 for (const z of [1, 2]) {
   thing(-8, z, 'bench', FRONT_E)
   thing(7, z, 'bench', FRONT_W)
@@ -223,29 +203,16 @@ for (const b of LOBBY_BOARDS) {
   }
 }
 
-// ---- the side gardens: a flower bed under the board, a hedged bed in the lawn, a tree at the north end
-mirrored((_, east) => {
-  bed({ x0: Math.min(mx(-15, east), mx(-14, east)), x1: Math.max(mx(-15, east), mx(-14, east)), z0: -9, z1: 4 }, false)
-  const box = { x0: Math.min(mx(-12, east), mx(-9, east)), x1: Math.max(mx(-12, east), mx(-9, east)), z0: -3, z1: 2 }
-  const inner = { x0: box.x0 + 1, x1: box.x1 - 1, z0: box.z0 + 1, z1: box.z1 - 1 }
-  for (let x = box.x0; x <= box.x1; x++)
-    for (let z = box.z0; z <= box.z1; z++) {
-      taken.add(`${x},${z}`)
-      if (!inside(inner, x, z)) put(x, Y + 1, z, HEDGE)
-      else put(x, Y + 1, z, (x + z) & 1 ? flower('rose') : flower('daisy'))
-    }
-  tree(mx(-11, east), -9, east)
-})
+// ---- the side gardens: a lawn under the board, a tree at the north end
+tree(-11, -9, false)
+tree(10, -9, true)
 
-// ---- the garden along the south kerb: a tree in each corner, flower beds, benches looking at it; the
+// ---- the garden along the south kerb: a tree in each corner, benches looking at it; the
 // walk ends at a seat looking back up the square to the gate (the hedge closed behind it: nothing but sky there)
 tree(-13, 9, false)
 tree(12, 9, true)
 for (const x of [-6, -5, 4, 5]) thing(x, 7, 'bench', FRONT_S)
 for (const x of [-1, 0]) thing(x, LOBBY_Z1 - 2, 'bench', FRONT_N)
-mirrored((_, east) => {
-  bed({ x0: Math.min(mx(-9, east), mx(-4, east)), x1: Math.max(mx(-9, east), mx(-4, east)), z0: 8, z1: 10 }, true, east ? 3 : 0)
-})
 
 // ---- lamps (posts 2 high, the lamp on top)
 for (const [x, z] of LOBBY_LAMPS) {

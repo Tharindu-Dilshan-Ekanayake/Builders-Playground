@@ -23,6 +23,7 @@ import {
   CROSS_TILE,
   CULL_SAME,
   FACE_TILES,
+  FAR_LEAVES,
   BOX_TILES,
   LIGHT_EMIT,
   LIGHT_OPACITY,
@@ -50,7 +51,7 @@ import {
 import { PAINT_RGB, TINT_PAINT } from '../../../server/src/sim/content/ids.ts'
 import { CHUNK, HEIGHT } from '../../../server/src/sim/constants.ts'
 import { climate } from '../../../server/src/sim/worldgen.ts'
-import { DIRS, shapeBoxes } from '../../../server/src/sim/shapes.ts'
+import { DIRS, KIND_CODE, SHAPE_KIND, shapeBoxes } from '../../../server/src/sim/shapes.ts'
 import { isWater, liquidTop } from '../../../server/src/sim/water.ts'
 import { GLOW_Y } from './glows'
 
@@ -332,14 +333,21 @@ let glowN = 0
 /**
  * far chunk (LOD): flat light (no smooth light or corner shading), so nearly every block face is the
  * same at its four corners and merges with its neighbours (greedy), tints rounded for the same reason,
- * and no plants (they are past the preset's plant distance, shrunk to nothing anyway)
+ * and no plants (they are past the preset's plant distance, shrunk to nothing anyway). Leaves are solid
+ * there (no alpha test: a wood costs no second draw call a region, and hides what is behind it), stairs
+ * are whole blocks (a tiled roof was most of a house's triangles)
  */
 let far = false
+/** the picture on face f of a block */
+const faceTile = (id: number, f: number) => (far && FAR_LEAVES[id] >= 0 ? FAR_LEAVES[id] : FACE_TILES[id * 6 + f])
 
 /** this chunk draws its flowers as 3D models (MEDIUM / HIGH, near the player: worker.ts wants3d) */
 let flowers3d = false
 
-/** short grass left out of the meshes (quality LOW / MEDIUM: the worker's 'grass' message) */
+/**
+ * short grass left out of the meshes (quality LOW / MEDIUM: the worker's 'grass' message), and leaves lit
+ * flat there: a tree's crown with smooth light is 250 triangles, its faces merged about half
+ */
 let hideGrass = false
 export const setHideGrass = (hide: boolean) => {
   hideGrass = hide
@@ -513,7 +521,7 @@ export const meshChunk = (seed: number, cx: number, cz: number, neighbour: (dx: 
           glowOut[glowN++] = lz
           glowOut[glowN++] = id
         }
-        if (render === RENDER_CUBE) emitCube(id, ri, lx, y, lz, regionCells)
+        if (render === RENDER_CUBE || (far && SHAPE_KIND[id] === KIND_CODE.stairs)) emitCube(id, ri, lx, y, lz, regionCells)
         else if (render === RENDER_LIQUID) emitLiquid(id, ri, lx, y, lz, regionCells)
         else if (render === RENDER_TORCH) emitTorch(id, ri, lx, y, lz)
         else if (render === RENDER_CACTUS) emitCactus(id, ri, lx, y, lz, regionCells)
@@ -577,12 +585,13 @@ const occ = [0, 0, 0, 0]
 const vSky = [0, 0, 0, 0]
 const vBlk = [0, 0, 0, 0]
 
-/** far chunks: the light in front of the face on all 4 corners, no corner shading */
+/** far chunks (and LOW's leaves): the light in front of the face on all 4 corners, no corner shading */
 const flatCorners = (f: number, ri: number, cells: number) => {
   const F = ri + FRONT[f]
   // light in steps of 3 levels (of 15): faces under trees and overhangs merge too
   const s = Math.round(skyAt(F, cells) / 3) * 51
-  const b = Math.round(blkAt(F, cells) / 3) * 51
+  // (a lamp's light far away in steps of 5: each step is a ring its ground is cut up by)
+  const b = far ? Math.round(blkAt(F, cells) / 5) * 85 : Math.round(blkAt(F, cells) / 3) * 51
   for (let k = 0; k < 4; k++) {
     occ[k] = 0
     vSky[k] = s
@@ -618,7 +627,7 @@ const sampleCorners = (f: number, ri: number, cells: number, ao: boolean) => {
 
 const emitFace = (out: Builder, id: number, f: number, lx: number, y: number, lz: number, tint: number[], yTop = 16, inset = 0, cropTop = false, kind = 0) => {
   if (out.full()) return
-  const tile = FACE_TILES[id * 6 + f]
+  const tile = faceTile(id, f)
   const u0 = tileU(tile) + INSET
   const u1 = tileU(tile) + TILE - INSET
   // low boxes: side textures show their bottom rows (cropped, not squashed)
@@ -666,7 +675,9 @@ const emitCube = (id: number, ri: number, lx: number, y: number, lz: number, cel
     const n = cellAt(ri + FRONT[f], cells)
     if (OPAQUE[n]) continue
     if (cull && n === id) continue
-    if (far) flatCorners(f, ri, cells)
+    // (behind solid leaves: a trunk in its crown)
+    if (far && FAR_LEAVES[n] >= 0) continue
+    if (far || (hideGrass && FAR_LEAVES[id] >= 0)) flatCorners(f, ri, cells)
     else sampleCorners(f, ri, cells, true)
     // a block giving the strongest light (lamps, glimmer lamps, jack o'lanterns) glows: its own faces at
     // full block light, no corner shading (furnaces, 13, keep the light around them)
@@ -758,7 +769,7 @@ const emitGreedy = (yMin: number, yMax: number) => {
           const sky = (key >>> 13) & 0xff
           const blk = (key >>> 21) & 0xff
           const ao = AO_CURVE[(key >>> 29) & 3] * shade
-          const tile = FACE_TILES[id * 6 + f]
+          const tile = faceTile(id, f)
           const u0 = tileU(tile) + INSET
           const v0 = tileV(tile) + INSET
           const r = ((tint >> 16) & 0xff) * ao

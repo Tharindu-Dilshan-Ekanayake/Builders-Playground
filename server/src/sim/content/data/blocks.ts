@@ -32,6 +32,7 @@ import { AUTUMN_BLOCKS } from './autumn.ts'
 import { SKY_BLOCKS } from './skylands.ts'
 import { CITY_BLOCKS } from './city.ts'
 import { PAINT_BLOCKS } from './paint.ts'
+import { NEW_BLOCKS } from './modern.ts'
 
 const grassSides = ['grass_block_side', 'grass_block_side', 'grass_block_top', 'dirt', 'grass_block_side', 'grass_block_side']
 const snowySides = ['grass_block_snow', 'grass_block_snow', 'snow', 'dirt', 'grass_block_snow', 'grass_block_snow']
@@ -188,5 +189,7 @@ export const BLOCKS: BlockData[] = [
   ...SKY_BLOCKS,
   // the modern world (2026-12-16): roads, city things, a home's things, parks, cars (data/city.ts)
   ...CITY_BLOCKS,
-  ...PAINT_BLOCKS
+  ...PAINT_BLOCKS,
+  // more of the modern world (2026-12-24): facades, light panels, modern home, street, gym (data/modern.ts)
+  ...NEW_BLOCKS
 ]

@@ -1,6 +1,6 @@
-# Build A Fort
+# Builders Playground
 
-Build A Fort (formerly MineBuild) is an original voxel building game (Boxity game id: `build-a-fort`; repository: `build-voxel`) built with Three.js + TypeScript, with multiplayer via [Colyseus](https://colyseus.io).
+Builders Playground (formerly Build A Fort and MineBuild) is an original voxel building game (Boxity game id: `builders-playground`; repository: `Builders-Playground`) built with Three.js + TypeScript, with multiplayer via [Colyseus](https://colyseus.io).
 
 ```
 client/   front end (Vite + Three.js + @colyseus/sdk)
@@ -20,12 +20,62 @@ npm run dev:server   # Colyseus server -> ws://localhost:2567
 npm run dev:client   # Vite dev server -> http://localhost:5173
 ```
 
-Open the client and click **Multiplayer**. Open a second tab or another device to see the
-other player. **Singleplayer** opens the world list and works offline.
+The title page has three ways to play: **Single Player** (your own maps, saved on this device; no server
+needed), **Private Room** (a map for you and your friends, joined with its code) and **Multiplayer** (maps
+open to everyone). Open a second tab or another device to see the other player.
 
 To play from another device on the same network, open `http://<your-PC-IP>:5173`
 (run the client with `npm --prefix client run dev -- --host`). Without a Boxity hosting
 id the client connects to `ws://<page host>:2567` (the local server above).
+
+## The title page and its three ways to play (2026-12-24)
+
+Every map is a Build Ground (lobby, gate and the 160 x 160 valley, creative and peaceful). The title page
+(`client/src/ui/title/`) chooses where it lives:
+
+| Way | Players | Where the map runs and is saved |
+| --- | --- | --- |
+| Multiplayer | up to 8 a map, open to everyone | a server room; the world is saved on the server |
+| Single Player | 1 | in a web worker of the page, saved in the browser's storage (IndexedDB) |
+| Private Room | 1 to 8, with its code only | a server room; the world is saved on the server |
+
+- **The page** is a valley at sunset painted once in code (`scene.ts`: sky, land and meadow layers of 480 x 270
+  and the name in blocks, no image files) and plain DOM: no 3D runs under it. MEDIUM and HIGH move it a little
+  (clouds, waterfall, lights on the lake, layers that follow the mouse: transforms and opacity only); LOW is still. The lists (`maps.ts`) are their own chunk, loaded once the page has settled.
+  An invite link (`?join=W05-7KQ`) or Boxity's Join button (`?roomId=`) skips it.
+- **Single player** (`client/src/solo/`): `worker.ts` runs the same `GameSession` as the server's rooms, and
+  `room.ts` looks like a Colyseus room to the game (`Network.joinSolo`), so prediction, chests, signs and
+  machines need no second code path. It saves 4 s after a change, when the game is paused, when the page is
+  hidden and on Save and Exit. One map can be open in one tab only (Web Locks). A map belongs to the Boxity
+  account that made it (or to the device, for a guest) and stays on this device.
+- **Private Room and Multiplayer** list the player's maps (`myWorlds` when signed in, the device's
+  `recentWorlds` for a guest) and make new ones. Multiplayer opens on **All maps**: every public map, whoever
+  made it and however long ago it was played, the ones with players on them first, 30 at a time with a Show
+  more button (`/api/worlds/browse?count=`, asked again every 5 s while open; private rooms are never in it).
+  **Maps I played** is its second list.
+- **Leaving**: the pause menu's Exit to Title (Save and Exit in single player). A join still running is given
+  up (`JoinGivenUp`): it never takes the player into a room afterwards.
+- **Modern blocks** (`server/src/sim/content/data/modern.ts`): about 70 kinds, 355 items with their colours, in the
+  creative inventory's first tab. Metal panels, fluted panels, hex tiles, LED panels and light bars in 16
+  colours; marble, glass bricks, living walls, lit windows, solar roofs; furniture and city things.
+
+## The valley (2026-12-24)
+
+The ground of every new map is a small landscape instead of flat grass (`server/src/sim/valley.ts`, generation
+102, `GEN_VALLEY`): a flat meadow past the gate to build on, a second flat glade, a snowy mountain with a waterfall
+and a glowing crystal cave, a river, a lake with an island, a spruce wood, maples and birches. **Nothing on it is
+built** (no houses, bridges, paths or lamps: those are the players' to make), and all of it can be changed.
+Only trees grow on it: no short grass, flowers, ferns, mushrooms or reeds, and lawns instead of flower beds in
+the lobby: the same views on HIGH draw 17-21 % fewer triangles than with them (LOW 2-6 %). Players can still plant them from the inventory.
+
+- **The same land in every map**, whatever its seed: the lobby walked in while a room is joined is the room's own.
+- **Planned once** (heights, then a list of everything on it by chunk; about 12,000 blocks), at the first chunk made; a chunk copies its
+  part. Water is in its settled shape, so nothing flows until a player changes something beside it.
+- **Older maps**: a flat ground (generation 101) with anything built on it stays flat for good. One nobody
+  has built on becomes the valley as it is opened (`WorldRoom.ts`, `solo/worker.ts`).
+- **Cheap to draw**: far chunks have solid leaves (`FAR_LEAVES`, a filled copy of each leaf picture: no second
+  draw call a region), stairs as whole blocks and lamp light in coarser steps; LOW and MEDIUM light leaves flat
+  near the player too, so their faces merge (`voxel/mesher.ts`).
 
 ## World
 
@@ -737,7 +787,16 @@ Cost: one extra render pass with 2 draw calls and a few hundred triangles.
     the way you look. Walking into a cart shoves it. Slopes pull carts down.
   - A **cart with a chest** holds 27 items. A **cart with a funnel** holds 5, picks up items near it
     and takes from a container above.
-  - Hit a cart to break it back into its items. Carts and their contents are saved with the world.
+  - Hit a cart to break it back into its items. Carts and their contents are saved with the world (since
+    2026-12-24 on the Build Ground and in single player too).
+- **Boats** (2026-12-24, `server/src/sim/boats.ts`; the first item of the creative inventory):
+  - Right-click water with a boat to put it there (a pool of 2 x 2 is enough), right-click the boat to get in.
+    The walking keys or the touch stick row it where you look; jump or sneak gets out, onto the bank when one
+    is near. One player a boat, 24 boats a map, about 5.5 blocks a second.
+  - It floats on any water, drifts with running water and stops at a waterfall. On land it only shuffles.
+    Someone who swims into it pushes it. Three hits break it back into its item.
+  - It is simulated with the carts (`boatTick` in `sim/mobs.ts`), so it is saved with the map and shown to
+    everyone; all boats are one instanced draw call (180 triangles each).
 - **How it runs** (`server/src/sim/circuits.ts`, `sim/rails.ts`):
   - Nothing scans the world. A change marks its neighbourhood, those cells are looked at, and a wire
     network is solved at once (breadth first). Delays go through a small scheduler at 10 steps a
@@ -1545,7 +1604,7 @@ Four things that give a reason to come back, all original content, single player
     can get back in), each with **Play** and **Remove**.
     Rename is private: only you see your name for a world ("TT"); everyone else still sees
     the public name. A world is shown as your name, else its public name, else its id.
-  - **Browse Worlds**: worlds played in the last 14 days, most online first (full ones say so).
+  - **Browse Worlds**: every public world, most online first (full ones say so).
   - **Create World**: a new world with a public name; you join it at once.
   - **Join by Code**: a world id (`W05`) or an invite code (`W05-7KQ`). Only the creator sees
     their world's invite code (in My Worlds, click it to copy). A wrong code is refused.
@@ -1607,11 +1666,14 @@ Four things that give a reason to come back, all original content, single player
   is remade). A renewed sign-in token of the same account does not rejoin at all
   (`Network.onUserChanged`). Measured: during a rejoin the drawn regions stayed at 38 of 38 every
   frame; the edit the player had missed came back and the block only they had went.
-- **Inactive worlds.** No players for 14 days (`WORLD_INACTIVE_DAYS`): not in Browse or Quick
-  Play, data kept, only members can join; it is active again as soon as a member plays.
+- **Inactive worlds.** No players for 14 days (`WORLD_INACTIVE_DAYS`): not in Quick
+  Play, data kept, only members can join; it is active again as soon as a member plays. Build Ground maps
+  are never closed that way: they stay in the list of all maps and anybody may join them.
 - **World busy on another server.** With several pods, a world can be open on a pod the
-  matchmaker did not pick. The client then tries again after 1, 2 and 4 s; if the world is
-  still busy it shows "Your world is busy on another server, retrying..." with a countdown,
+  matchmaker did not pick. The client then finds the pod that runs it in the matchmaker's room
+  directory (`joinOnItsPod` in `client/src/network/index.ts`; the pods report their rooms) and joins
+  it there. A private map is not listed there: it is tried again after 1, 2 and 4 s; if the world is
+  still busy the page shows "Your world is busy on another server, retrying..." with a countdown,
   tries again every 10 s on its own, and has Retry and Cancel buttons. See
   [docs/bloxity-routing.md](docs/bloxity-routing.md) for the question to Bloxity about routing
   by world id across pods.
@@ -1853,8 +1915,8 @@ the page was ready (DOMContentLoaded) in about 6 s instead of 28 s. What does it
   `mb:playable`, `mb:shown`. Measured (desktop, a new Survival world): tap to `mb:shown` 0.7 to
   1.2 s; One Block 0.74 s; playing a saved world again 0.32 s; a long jump 0.54 s; a phone with a
   4x slower CPU 2.1 s.
-- **Fourth pass: Build a Fort straight into a room** (2026-12-16). There is no title page, so the way
-  in is the load. On a phone with a 4x slower CPU on slow 4G (production build, live servers, cold
+- **Fourth pass: Build a Fort straight into a room** (2026-12-16; since 2026-12-24 the title page comes
+  first, and this is the way in from an invite link). There was no title page, so the way in was the load. On a phone with a 4x slower CPU on slow 4G (production build, live servers, cold
   cache), page start to standing in the lobby (`mb:playable`) went from 8.3 to 9.6 s down to 6.5 to
   7.7 s:
   - **The join starts with the page** (`warmJoin` in `client/src/network/index.ts`, called at `mb:main`):
@@ -1883,7 +1945,7 @@ the page was ready (DOMContentLoaded) in about 6 s instead of 28 s. What does it
   - Until the room is in (`world.local`): nothing is built, broken or used (`mayEdit`), the ground past
     the gate is a wall (`setLayoutWall(true, true)`), the sky is at midday, and the bar at the top says
     how the join goes. A failed join is tried again while the player walks (5, 10, 20, 30 s); a room
-    gone or a wrong code shows the connect screen.
+    gone or a wrong code goes back to the title page, which says why.
   - The room then takes the local lobby's place where the player stands, with no loading screen
     (`joinWorld`): the land stays, each chunk asks the server for its edits (`VoxelTerrain.goRemote`), a
     chunk with many is made again in place in the worker (`remake`, its old mesh shown until the new one
@@ -1897,11 +1959,20 @@ the page was ready (DOMContentLoaded) in about 6 s instead of 28 s. What does it
   - (2026-12-17) Every way in walks the local lobby, not only the start: a room change, the connect
     screen's Try Again, and a dropped connection (back in the local lobby, the bar counting down to each
     try: "Connection lost: trying again in N s"). The land no longer stands frozen behind a screen. Only
-    being sent away (idle too long, the same account in another tab) shows the connect screen. Your own
+    being sent away (idle too long, the same account in another tab) goes back to the title page. Your own
     room (`playMine`) opens from the local lobby too: before, it was refused there, so a player whose last
     room was their own got "Could not join a room" at the start.
   - The hotbar holds the starter building blocks from the first moment (`STARTER_HOTBAR`). The server
     gives them to any player whose hotbar is empty, not only one with an empty bag.
+- **Sixth pass: into the lobby with the whole map loaded** (2026-12-24, asked for: no waiting in the lobby
+  while the map comes). The entering screen stays until the room is joined and all the land in view is drawn
+  with everything built on it (`enterScreen.ts` `whole`, `VoxelTerrain.workLeft`: the worker says how much
+  is left). On a map with 67k blocks: a phone with a 4x slower CPU walked in at 0.9 s with 13 chunks drawn,
+  froze for 0.86 s and had the map at 3.1 s; now it walks in at 1.9 s with all of it and no freeze.
+  - The room's builds are put in a few chunks a frame (`takeSomeEdits`), not all in one task, and the worker
+    meshes each chunk once, when all are in (`hold`).
+  - Nobody is kept waiting: a room not in after 8 s (`ROOM_MS`), or a join that is tried again, lets the
+    player walk the local lobby as in the fifth pass, and the builds come in under way.
 
 ## Every device: compatibility and smoothness
 
@@ -1938,21 +2009,23 @@ npm run build   # client -> client/dist, server -> server/build
 npm start       # runs server/build/index.js
 ```
 
-The game ships to Boxity Legion (game id `build-a-fort`) from GitHub Actions
+The game ships to Boxity Legion (game id `builders-playground`) from GitHub Actions
 (`.github/workflows/deploy.yml`): `main` deploys the `prod` channel, `dev` the `dev` channel,
 each push to the live platform and (once `LEGION_DEPLOY_TOKEN_STAGE` exists) to stage.
 
 1. **Server image.** `server/Dockerfile` builds the game server (node 24 alpine, runs as
    the non-root `node` user, node is PID 1 so SIGTERM reaches it). The workflow pushes it to
-   `ghcr.io/<owner>/build-a-fort-server:<channel>-<sha>`; make that package public once after
+   `ghcr.io/<owner>/builders-playground-server:<channel>-<sha>`; make that package public once after
    the first push so Legion can pull it.
-2. **Deploy call.** A JSON `POST /v1/apps/build-a-fort/deploy` with the channel, image,
-   version (the commit) and `seatCap` 8 (a room's `ROOM_SEATS`: the matchmaker fills a pod
-   to 8 players, then starts the next pod, and scales back to zero when everyone leaves).
+2. **Deploy call.** A JSON `POST /v1/apps/builders-playground/deploy` with the channel, image,
+   version (the commit) and `seatCap` 40 (a map takes 8 players, `ROOM_SEATS`; a pod runs several
+   maps: 5 full ones took 12 % of a fast core at most and 126 MB). The matchmaker fills a pod to 40
+   players, then starts the next pod, and scales back to zero when everyone leaves.
 3. **Frontend.** `client/dist` is zipped (without source maps) and uploaded for the same
-   version. It is served at `https://build-a-fort.play.bloxity.io` (prod) and
-   `https://build-a-fort.dev.play.bloxity.io` (dev); the backend's HTTP API is
-   `https://build-a-fort.host.bloxity.io` (dev: `build-a-fort.dev.host.bloxity.io`).
+   version. It is served at `https://builders-playground.play.bloxity.io` (prod) and
+   `https://builders-playground.dev.play.bloxity.io` (dev); the backend's HTTP API is
+   `https://builders-playground.host.bloxity.io` (dev: `builders-playground.dev.host.bloxity.io`; the
+   page picks its own channel's: `hostedApi` in `client/src/network/api.ts`).
 
 Legion injects `PORT`, `MONGODB_URI`, `BLOXITY_GAME_ID` and the rest; `/health` answers at
 once. On a deploy the old pod gets SIGTERM: every world tells its players a server update is

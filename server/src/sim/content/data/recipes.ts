@@ -106,6 +106,7 @@ export const RECIPES: RecipeData[] = [
   { id: 'arrow', type: 'shaped', pattern: ['F', 'S', 'L'], key: { F: 'flint', S: 'stick', L: '#leaves' }, result: { item: 'arrow', count: 4 } },
   { id: 'shield', type: 'shaped', pattern: ['PIP', 'PPP', ' P '], key: { P: '#planks', I: 'iron_ingot' }, result: { item: 'shield' } },
   ...armorRecipes(ARMOR_TIERS),
+  { id: 'boat', type: 'shaped', pattern: ['P P', 'PPP'], key: { P: '#planks' }, result: { item: 'boat' } },
   { id: 'bowl', type: 'shaped', pattern: ['P P', ' P '], key: { P: '#planks' }, result: { item: 'bowl', count: 4 } },
   { id: 'sugar', type: 'shapeless', ingredients: ['reeds'], result: { item: 'sugar' } },
   { id: 'mushroom_stew', type: 'shapeless', ingredients: ['toadstool', 'button_mushroom', 'bowl'], result: { item: 'mushroom_stew' } },

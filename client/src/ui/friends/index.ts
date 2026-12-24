@@ -1,14 +1,10 @@
 /**
- * Build Ground with friends (loaded when one of its panels first opens: ui/index.ts import()):
- * - With Friends (the pause menu): the player's own private room (only those with its code come in, up to 8),
- *   or a friend's room by its code
+ * Build Ground with friends (loaded when the panel first opens: ui/index.ts import()):
  * - Invite (in a private room): the player's Boxity friends, each with an Invite button (Boxity tells them and
  *   brings them into this room), and the room's code and link to send, copied or shared
  * Plain DOM in the busy panel's box, made once; nothing per frame. (It imports nothing: what it needs
  * comes from the host, so the first chunk and this one share no module, and no third chunk is split off.)
  */
-export type RoomCode = { worldId: string; invite?: string }
-
 const div = (className: string, text = '') => {
   const d = document.createElement('div')
   d.className = className
@@ -23,9 +19,6 @@ const button = (text: string, run: () => void) => {
   b.addEventListener('click', run)
   return b
 }
-/** a touch screen: no typing box focused by itself (the keyboard would cover the panel) */
-const coarse = () => matchMedia('(pointer: coarse)').matches
-
 /** the dark backdrop and box (the busy panel's look); a tap outside the box or Escape closes it */
 class Panel {
   readonly el = document.createElement('div')
@@ -59,76 +52,6 @@ class Panel {
     this.shown = false
     this.el.classList.add('hidden')
     this.closed()
-  }
-}
-
-export type FriendsHost = {
-  /** the player's own private room's code ('' : none made yet) */
-  myRoom(): string
-  /** what was typed as a room code (network/api parseWorldCode); null: not one */
-  parseCode(text: string): RoomCode | null
-  /** into the player's own private room (made the first time), then the Invite panel */
-  openMine(): void
-  /** into a friend's room by its code */
-  joinCode(code: RoomCode): void
-  /** closed without going anywhere */
-  onClose(): void
-}
-
-/** the pause menu's With Friends: a private room of the player's own, or a friend's by its code */
-export class FriendsPanel {
-  private panel: Panel
-  private make: HTMLButtonElement
-  private input: HTMLInputElement
-  private error = div('friends-error')
-  private going = false
-
-  constructor(private host: FriendsHost) {
-    this.panel = new Panel('Play with Friends', () => !this.going && host.onClose())
-    this.make = button('', () => this.go(() => host.openMine()))
-    const form = document.createElement('form')
-    form.className = 'friends-join'
-    form.innerHTML =
-      '<input maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" aria-label="Room code" placeholder="Code, like W05-7KQ" />' +
-      '<button class="button" type="submit">Join</button>'
-    this.input = form.querySelector('input')!
-    this.input.addEventListener('input', () => (this.error.textContent = ''))
-    form.addEventListener('submit', e => {
-      e.preventDefault()
-      const code = host.parseCode(this.input.value)
-      if (!code) {
-        this.error.textContent = 'Type the code your friend sent you, like W05-7KQ'
-        this.input.focus()
-        return
-      }
-      this.go(() => host.joinCode(code))
-    })
-    this.panel.box.append(
-      this.make,
-      div('friends-note', 'Your own private room: only friends with its code can come in. Up to 8 builders on one big ground.'),
-      div('friends-or', "Or join a friend's room:"),
-      form,
-      this.error,
-      button('Cancel', () => this.panel.hide())
-    )
-  }
-
-  /** close, then do it (the entering screen says how the join goes) */
-  private go(run: () => void) {
-    this.going = true
-    this.panel.hide()
-    this.going = false
-    run()
-  }
-
-  open() {
-    const mine = this.host.myRoom()
-    this.make.textContent = mine ? `Open My Room (${mine})` : 'Make a Private Room'
-    this.input.value = ''
-    this.error.textContent = ''
-    this.panel.show()
-    if (coarse()) this.make.focus()
-    else this.input.focus()
   }
 }
 
@@ -173,7 +96,7 @@ const presenceOf = (f: LegionFriend, game: string): [number, string, string] => 
   const p = f.presence
   const s = p?.status ?? 'offline'
   if (s === 'in-game' || s === 'in_game')
-    return p?.gameSlug === game ? [0, 'here', 'Playing Build A Fort'] : [2, 'busy', p?.gameName ? `Playing ${p.gameName}` : 'In a game']
+    return p?.gameSlug === game ? [0, 'here', 'Playing Builders Playground'] : [2, 'busy', p?.gameName ? `Playing ${p.gameName}` : 'In a game']
   if (s === 'online') return [1, 'on', 'Online']
   if (s === 'away') return [3, 'away', 'Away']
   return [4, 'off', 'Offline']
@@ -202,7 +125,7 @@ export class InvitePanel {
       this.status.classList.toggle('ok', ok)
     }
     this.shareBtn = button('Share...', () => {
-      void navigator.share?.({ title: 'Build A Fort', text: `Build with me in Build A Fort! Room code: ${this.code}`, url: this.link }).catch(() => {})
+      void navigator.share?.({ title: 'Builders Playground', text: `Build with me in Builders Playground! Room code: ${this.code}`, url: this.link }).catch(() => {})
     })
     const row = div('friends-row')
     row.append(
@@ -211,12 +134,12 @@ export class InvitePanel {
     )
     this.panel.box.append(
       this.list,
-      div('friends-or', 'Or send this code. Friends press With Friends in the Esc menu and type it in, or open the link:'),
+      div('friends-or', 'Or send this code. Friends choose Private Room on the title page and type it in, or open the link:'),
       this.codeEl,
       this.shareBtn,
       row,
       this.status,
-      div('friends-note', 'Up to 8 builders a room, all building together on one big ground.'),
+      div('friends-note', 'Up to 8 players, all building on this map. It is saved for next time.'),
       button('Done', () => this.panel.hide())
     )
   }

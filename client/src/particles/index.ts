@@ -251,6 +251,26 @@ if (vTex.z > 0.5) {
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true
   }
 
+  /** an oar's stroke at (x, y, z): a few drops thrown up (none on LOW) */
+  row(x: number, y: number, z: number) {
+    if (this.perBreak() <= 0) return
+    for (let k = 0; k < 4; k++) {
+      const i = this.slot()
+      this.pos[i * 3] = x + (Math.random() - 0.5) * 0.4
+      this.pos[i * 3 + 1] = y
+      this.pos[i * 3 + 2] = z + (Math.random() - 0.5) * 0.4
+      this.vel[i * 3] = (Math.random() - 0.5) * 1.4
+      this.vel[i * 3 + 1] = 1.2 + Math.random() * 1.2
+      this.vel[i * 3 + 2] = (Math.random() - 0.5) * 1.4
+      this.life[i] = 0.3 + Math.random() * 0.15
+      this.size[i] = 0.05 + Math.random() * 0.03
+      this.mesh.setColorAt(i, DROP)
+      this.grav[i] = 0.8
+    }
+    this.alive = MAX
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true
+  }
+
   /**
    * Thirsty Moss drinks: drops of water drawn in from all round to the block centred at (x, y, z), there
    * in about a third of a second (none on LOW)

@@ -9,15 +9,15 @@
     />
     <meta
       name="description"
-      content="Build A Fort: an original voxel building game made with Three.js + TypeScript. One big ground, 8 builders: build big forts together in your browser!"
+      content="Builders Playground: an original voxel building game made with Three.js + TypeScript. Build modern cities, homes and forts alone, in a private room or with up to 8 builders, in your browser!"
     />
-    <title>Build A Fort</title>
+    <title>Builders Playground</title>
     <!-- Boxity SDK: loads beside the game's own code (async: on a slow phone it took 2 s, and held the game's script back all that time). The game starts its engine meanwhile and waits for it (window.__sdkLoad) only before its first SDK call (boxity.init in src/main.ts) -->
     <script>window.__sdkLoad = new Promise(function (done) { window.__sdkLoaded = done })</script>
     <!-- (fetchpriority: an async script is fetched at low priority, behind the game's own code: 2 to 2.8 s on a phone on 4G, and the way into a room waits for it) -->
     <script async fetchpriority="high" src="https://sdk.bloxity.io/v1/legion-sdk.min.js" onload="__sdkLoaded(true)" onerror="__sdkLoaded(false)"></script>
     <!-- the way into a room (src/network warmJoin) asks these servers first thing: their connections are opened now, while the game's code downloads. Quick Play's server; the matchmaker twice: the SDK asks it without cookies, the Colyseus client with them -->
-    <link rel="preconnect" href="https://build-a-fort.host.bloxity.io" crossorigin />
+    <link rel="preconnect" href="https://builders-playground.host.bloxity.io" crossorigin />
     <link rel="preconnect" href="https://play.bloxity.io" crossorigin />
     <link rel="preconnect" href="https://play.bloxity.io" />
     <!-- the boot screen: styled from the first byte (the game's stylesheet comes with its script), nothing unstyled shows -->
@@ -119,7 +119,7 @@
     <div id="boot" aria-live="polite">
       <div class="stars"></div>
       <div class="hills"></div>
-      <h1>BUILD A FORT</h1>
+      <h1>BUILDERS PLAYGROUND</h1>
       <div class="fort" aria-hidden="true"><div class="ghost"></div><div class="rise"><div class="stone"></div><i class="slit l"></i><i class="slit r"></i><i class="gate"></i></div><i class="flag l"></i><i class="flag r"></i><i class="drop"></i></div>
       <div class="bar"><div></div></div>
       <div class="step">Loading...</div>
@@ -129,11 +129,12 @@
       // a tip while it loads, and the bar creeping on until the game takes it over (src/boot.ts)
       ;(function () {
         var tips = [
-          'Tip: everyone in your room builds on one big ground: team up and build a huge fort',
-          'Tip: everything you build stays with the room, there the next time you come',
-          'Tip: the inventory has every block: castle stone, painted blocks, cars, sofas and more',
+          'Tip: everyone on a map builds in one world: team up and build a huge fort',
+          'Tip: everything you build stays with the map, there the next time you come',
+          'Tip: the inventory has every block: modern panels, LED lights, cars, sofas and more',
           'Tip: double-tap Jump to fly',
-          'Tip: With Friends (in the Esc menu) makes a room for you and your friends',
+          'Tip: Private Room makes a map only for you and your friends',
+          'Tip: your Single Player maps save by themselves on this device',
           'Tip: lamps and lanterns light up your fort at night'
         ]
         var b = document.getElementById('boot')
@@ -149,7 +150,7 @@
           clearInterval(window.__bootTimer)
           var gone = [b.querySelector('.bar'), b.querySelector('.tip')]
           for (var i = 0; i < gone.length; i++) if (gone[i]) gone[i].parentNode.removeChild(gone[i])
-          b.querySelector('.step').textContent = why === 'webgl' ? 'This browser could not start 3D graphics (WebGL).' : 'This browser is too old to run Build A Fort.'
+          b.querySelector('.step').textContent = why === 'webgl' ? 'This browser could not start 3D graphics (WebGL).' : 'This browser is too old to run Builders Playground.'
           var help = why === 'webgl'
             ? ['Turn on hardware acceleration in the browser settings', 'Update the browser (Chrome, Edge, Safari or Firefox)', 'Close other tabs and apps, then reload', 'Or try another browser or device']
             : ['Update the browser to its newest version', 'Or open the game in Chrome, Edge, Safari or Firefox', 'On a phone or tablet: update the system (iOS 15 or newer, a recent Android)']
@@ -170,7 +171,7 @@
       })()
     </script>
     <script type="module" src="./src/main.ts"></script>
-    <!-- the pause menu (Esc): no title page, the game loads straight into a room's lobby (ui/index.ts) -->
+    <!-- the pause menu (Esc). The title page is made in code (src/ui/title); it borrows the player's badge and the count of players from here -->
     <div class="menu hidden">
       <div class="menu-title">PAUSED</div>
       <div id="menu-room" class="menu-room"></div>
@@ -182,12 +183,10 @@
         <span id="player-gems" class="player-gems hidden"></span>
       </div>
       <button id="play" class="button">Resume</button>
-      <div class="menu-row play-row">
-        <button id="play-public" class="button hidden" title="Back to a public room with other builders: up to 8 a room, all on one big ground">Public Room</button>
-        <button id="play-friends" class="button" title="Your own private room with your friends (up to 8): invite them from your Boxity friends, or send its code">With Friends</button>
-      </div>
+      <button id="invite-friends" class="button hidden" title="Your Boxity friends, or a code to send: up to 8 players">Invite Friends</button>
       <div class="menu-row options-row">
         <button id="setting" class="button">Options...</button>
+        <button id="exit-title" class="button">Exit to Title</button>
       </div>
       <div id="online-count" class="online-count hidden"><i></i><span></span></div>
     </div>

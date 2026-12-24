@@ -480,6 +480,9 @@ for (const w of WOODS) {
 }
 // autumn crowns (data/autumn.ts) are leaves too
 LEAVES[B.red_oak_leaves] = LEAVES[B.golden_birch_leaves] = 1
+/** leaves seen from far away (the mesher's far chunks): the same picture with its holes filled, tile index (-1: not leaves) */
+export const FAR_LEAVES = new Int16Array(BLOCK_LIMIT).fill(-1)
+for (const d of BLOCK_DEFS) if (d && LEAVES[d.id] && d.faces[0]) FAR_LEAVES[d.id] = tileOf(`${d.faces[0]}_far`)
 /** what plants root in: grass, dirt, farmland, moss, mud, snowy grass; and sand */
 export const SOIL = new Uint8Array(BLOCK_LIMIT)
 for (const id of [B.grass_block, B.dirt, B.farmland, B.farmland_wet, B.moss_block, B.mud, B.snowy_grass]) SOIL[id] = 1
