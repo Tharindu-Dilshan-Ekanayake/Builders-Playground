@@ -85,6 +85,7 @@ import {
   traceArrow,
   type ArrowPath
 } from './combat.ts'
+import { boatSpot } from './boats.ts'
 import { MobSim, MobType, weaponDamage, type Mob, type MobTypeId, type SimPlayer, type SimWorld } from './mobs.ts'
 import { CIRCUIT_KIND, Circuits, type Stack1 } from './circuits.ts'
 import { driftArrival, exitGate, isDrift } from './drift.ts'
@@ -2108,7 +2109,7 @@ export class GameSession {
       const near = [...this.sim.mobs.values()].filter(o => {
         if (o === target || o.owner) return false
         const ai = MOB_DEFS[o.type].ai
-        if (ai === 'cart' || ai === 'townsfolk') return false
+        if (ai === 'cart' || ai === 'boat' || ai === 'townsfolk') return false
         return Math.hypot(o.x - target.x, o.z - target.z) < 1.6 && Math.abs(o.y - target.y) < 1.2
       })
       for (const o of near) this.sim.hurtMob(o, 1, p.id, o.x - p.x, o.z - p.z, 0.4)
@@ -2528,17 +2529,35 @@ export class GameSession {
     return null
   }
 
-  /** a cart item used on a rail: the cart stands there (one held item used) */
-  placeCart(p: SimPlayer, x: number, y: number, z: number, inv: Inventory) {
+  /**
+   * A cart item used on a rail, or a boat on water (or the ground): it stands there (one held item used).
+   * The text says why not, where the player could not know.
+   */
+  placeCart(p: SimPlayer, x: number, y: number, z: number, inv: Inventory): boolean | string {
     if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z) || p.dead || !this.inReach(p, x, y, z)) return false
+    if (inv.held?.id === 'boat') return this.placeBoat(p, x, y, z, inv)
     const type = { minecart: MobType.cart, chest_minecart: MobType.chest_cart, funnel_minecart: MobType.funnel_cart }[inv.held?.id ?? '']
     if (type === undefined || !isRail(this.world.getBlock(x, y, z))) return false
-    for (const m of this.sim.mobs.values()) if (m.cart && Math.floor(m.x) === x && Math.floor(m.z) === z && Math.abs(m.y - y) < 1) return false
+    if (this.sim.cartAt(x, y, z)) return false
     let carts = 0
-    for (const m of this.sim.mobs.values()) if (m.cart) carts++
+    for (const m of this.sim.mobs.values()) if (m.cart && m.type !== MobType.boat) carts++
     if (carts >= BALANCE.carts.limit) return false
     const m = this.sim.spawnMob(type, x + 0.5, y, z + 0.5)
     m.ry = Math.atan2(x + 0.5 - p.x, z + 0.5 - p.z)
+    inv.use(1)
+    return true
+  }
+
+  /** a boat into cell (x, y, z), its bow away from the player */
+  private placeBoat(p: SimPlayer, x: number, y: number, z: number, inv: Inventory): boolean | string {
+    const spot = boatSpot(this.world, x, y, z)
+    // (Use held down puts one there, gets in, and must not put another before the bow)
+    if (!spot || this.sim.ridden(p.id) || this.sim.boatNear(spot.x, spot.y, spot.z, 1.3)) return false
+    let boats = 0
+    for (const m of this.sim.mobs.values()) if (m.type === MobType.boat) boats++
+    if (boats >= BALANCE.boats.limit) return `This map has ${boats} boats already. Hit one to break it, then put yours down.`
+    const m = this.sim.spawnMob(MobType.boat, spot.x, spot.y, spot.z)
+    m.ry = Math.atan2(spot.x - p.x, spot.z - p.z)
     inv.use(1)
     return true
   }

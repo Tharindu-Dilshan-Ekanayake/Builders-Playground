@@ -476,6 +476,11 @@ const drawIcons = (): Record<string, LazyIcon> => {
       { shape: poly([[4, 3], [12, 3], [12, 8.5], [4, 8.5]]), pal: { o: '#2b1a0c', d: '#6b4a24', m: '#9c7040', l: '#c89a5e' } },
       { shape: poly([[7.2, 5], [8.8, 5], [8.8, 7], [7.2, 7]]), pal: MATERIAL.iron }
     ]),
+    boat: render([
+      { shape: seg(9.5, 2, 4.2, 13.6, 0.55), pal: { o: '#3a2814', d: '#9c7a4a', m: '#cba56e', l: '#ecd2a4' } },
+      { shape: poly([[0.8, 7], [15.2, 7], [12.6, 12.4], [3.4, 12.4]]), pal: { o: '#2b1a0c', d: '#7a5630', m: '#a87a48', l: '#d0a066' } },
+      { shape: seg(1.6, 7.2, 14.4, 7.2, 0.6), pal: { o: '#2b1a0c', d: '#5e4024', m: '#704c2c', l: '#8a6038' } }
+    ]),
     funnel_minecart: render([
       { shape: any(poly([[2, 8], [14, 8], [12.5, 13], [3.5, 13]]), circle(5, 14, 1.4), circle(11, 14, 1.4)), pal: MATERIAL.iron },
       { shape: poly([[3, 2.5], [13, 2.5], [10, 6], [9, 8.5], [7, 8.5], [6, 6]]), pal: { o: '#1a1a1e', d: '#3c3c44', m: '#5a5a64', l: '#7a7a86' } }

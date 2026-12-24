@@ -8,7 +8,7 @@
  * - Chunk meshes are merged into 2 x 2 chunk regions by the worker
  *   (regions.ts): one opaque (+ one water) draw call per region, frustum
  *   culled per region. This side only turns them into meshes (uploads).
- * - Build Ground (gen GEN_GROUND): only the layout's chunks exist (sim/ground.ts chunkInLayout); the
+ * - Build Ground (sim/gens.ts isGroundGen): only the layout's chunks exist (sim/ground.ts chunkInLayout); the
  *   empty sky round it is never asked for, held or meshed, so a view over the whole ground costs only
  *   the ground's chunks.
  * - Multiplayer ("remote"): a chunk's edits come from the server first
@@ -25,7 +25,7 @@ import type { MeshArrays } from './mesher'
 import { SECTIONS, SectionCuller } from './sections'
 import { REGION, applyWrite, regionKeyOf, type PatchMsg, type RegionMsg, type VertexArrays } from './regions'
 import { atlasInWorker, cutoutTiles } from './atlas'
-import { GEN_GROUND } from '../../../server/src/sim/gens.ts'
+import { isGroundGen } from '../../../server/src/sim/gens.ts'
 import { chunkInLayout } from '../../../server/src/sim/ground.ts'
 
 /** ask the server again for chunk edits that did not arrive in this time (ms) */
@@ -42,6 +42,12 @@ const REGION_FRAME_MS = 2
  */
 const LOADING_REBUILDS = 16
 const LOADING_FRAME_MS = 12
+/**
+ * a room's builds put into the chunks here for at most this long a frame (ms; behind the world-entering
+ * screen the second): a map with 67k blocks built, all in one go as they came, froze a slow phone for 0.86 s
+ */
+const EDITS_FRAME_MS = 3
+const LOADING_EDITS_MS = 12
 /** a region geometry's vertex arrays (shared by its solid and cutout meshes) */
 const regionArrays = (g: THREE.BufferGeometry): VertexArrays => ({
   position: g.attributes.position.array as Uint16Array,
@@ -170,6 +176,15 @@ export default class VoxelTerrain {
   /** remote: chunks asked for -> when */
   private asked = new Map<number, number>()
   private retryAt = 0
+  /** remote: chunks whose edits came and are not put in yet (takeEdits: a few a frame, in this order) */
+  private editsIn = new Map<number, { cx: number; cz: number; packed: Uint8Array }>()
+  /** what was sent the worker that makes work for it (counted), and its last answer to how much is left (workLeft) */
+  private sent = 0
+  private leftAt = -1
+  private left = 1
+  private leftAsked = false
+  /** the worker makes chunks but meshes none until every build of the room is in (goRemote, behind the entering screen) */
+  private holding = false
 
   private requested = new Map<number, boolean>()
   /** chunks with a mesh -> their cave-culling table */
@@ -214,13 +229,14 @@ export default class VoxelTerrain {
   newWorld(seed: number, edits: Iterable<[string, number]> = [], remote = false, version = 1) {
     this.clearMeshes()
     this.gen++
-    this.layoutOnly = version === GEN_GROUND
+    this.layoutOnly = isGroundGen(version)
     this.world = new VoxelWorld(seed, { gen: { version } })
     this.world.loadEdits(edits)
     this.remote = remote
     this.known.clear()
     this.asked.clear()
     this.requested.clear()
+    this.forgetWork()
     // (the worker painting the atlas: it has the cutout tiles itself, by the time it reads this)
     const cut = atlasInWorker() ? undefined : cutoutTiles()
     this.worker.postMessage({ type: 'init', seed, gen: this.gen, version, cut, grass: this.showGrass, flowers: this.flowers3d, lod: this.lodChunks })
@@ -247,7 +263,39 @@ export default class VoxelTerrain {
     this.world.seed = seed
     this.remote = true
     for (const key of this.requested.keys()) this.known.add(key)
+    if (this.loading) this.setHold(true)
     this.resync()
+  }
+
+  private setHold(on: boolean) {
+    if (on === this.holding) return
+    this.holding = on
+    this.sent++
+    this.worker.postMessage({ type: 'hold', on })
+  }
+
+  /** a new world, or none: what the worker had to do is off */
+  private forgetWork() {
+    this.editsIn.clear()
+    this.sent++
+    this.leftAt = -1
+    this.left = 1
+    this.leftAsked = this.holding = false
+  }
+
+  /**
+   * The world-entering screen, each frame: how much is still to come before the whole land in view is
+   * drawn with everything built on it (chunks asked of the server, to put in, to make, to mesh, meshes to
+   * upload). 0: all of it is. The worker's part is its last answer (asked again as each one comes).
+   */
+  workLeft() {
+    if (!this.leftAsked) {
+      this.leftAsked = true
+      this.worker.postMessage({ type: 'left', id: this.sent })
+    }
+    const here = this.asked.size + this.editsIn.size + this.regionQueue.length + (this.areaDirty || this.centreX !== this.centreX ? 1 : 0)
+    // (an answer from before the last thing sent does not count that one)
+    return here + (this.leftAt === this.sent ? this.left : Math.max(1, this.left))
   }
 
   /** Back to the menu: forget everything. */
@@ -259,6 +307,7 @@ export default class VoxelTerrain {
     this.remote = false
     this.known.clear()
     this.asked.clear()
+    this.forgetWork()
     this.gen++
     this.worker.postMessage({ type: 'init', seed: 0, gen: this.gen, version: 1 })
   }
@@ -312,8 +361,15 @@ export default class VoxelTerrain {
   /** Change a block locally (mirror + worker remesh). urgent: the player's own edit (shown first) */
   setBlock(x: number, y: number, z: number, id: number, urgent = this.urgent) {
     if (this.world.getBlock(x, y, z) === id && this.world.editAt(x, y, z) === id) return
-    // remote: a chunk whose edits we do not have yet gets this one in the server's reply
-    if (this.remote && !this.known.has(chunkKey(Math.floor(x / CHUNK), Math.floor(z / CHUNK)))) return
+    // remote: a chunk whose edits we do not have yet gets this one in the server's reply (here, but not put
+    // in yet: it goes in now, this one after it)
+    if (this.remote) {
+      const key = chunkKey(Math.floor(x / CHUNK), Math.floor(z / CHUNK))
+      if (!this.known.has(key)) {
+        if (!this.editsIn.has(key)) return
+        this.takeEdits(key)
+      }
+    }
     this.world.setBlock(x, y, z, id)
     this.worker.postMessage({ type: 'edit', x, y, z, id, urgent })
     this.onEdit?.(x, y, z)
@@ -391,7 +447,7 @@ export default class VoxelTerrain {
 
   // ------------------------------------------------------------ chunk streaming
 
-  /** Chunk edits from the server (packChunkSet buffer). */
+  /** Chunk edits from the server (packChunkSet buffer): put in a few chunks a frame (takeSomeEdits). */
   receiveEdits(buf: Uint8Array) {
     if (!this.remote) return
     readChunkSet(buf, (cx, cz, packed) => {
@@ -399,14 +455,35 @@ export default class VoxelTerrain {
       // only chunks still wanted; a repeated reply is older than the live edits applied since
       if (!this.asked.has(key) || this.known.has(key)) return
       this.asked.delete(key)
-      this.known.add(key)
-      if (this.resyncing.delete(key) && this.requested.has(key)) {
-        this.applyResync(cx, cz, key, packed)
-        return
-      }
-      this.world.setChunkEdits(cx, cz, packed)
-      this.areaDirty = true
+      this.editsIn.set(key, { cx, cz, packed })
     })
+  }
+
+  /** one chunk's edits, come from the server, into the chunk here */
+  private takeEdits(key: number) {
+    const m = this.editsIn.get(key)
+    if (!m) return
+    this.editsIn.delete(key)
+    this.known.add(key)
+    if (this.resyncing.delete(key) && this.requested.has(key)) {
+      this.applyResync(m.cx, m.cz, key, m.packed)
+      return
+    }
+    this.world.setChunkEdits(m.cx, m.cz, m.packed)
+    this.areaDirty = true
+  }
+
+  /** each frame: the edits that came, one chunk at least, for a few ms; all in: the worker may mesh them */
+  private takeSomeEdits() {
+    if (this.editsIn.size) {
+      const t0 = performance.now()
+      const budget = this.loading ? LOADING_EDITS_MS : EDITS_FRAME_MS
+      for (const key of this.editsIn.keys()) {
+        this.takeEdits(key)
+        if (performance.now() - t0 >= budget) break
+      }
+    }
+    if (this.holding && !this.editsIn.size && !this.asked.size) this.setHold(false)
   }
 
   /** multiplayer: chunks on screen whose edits are asked for again after a reconnect (resync) */
@@ -430,6 +507,9 @@ export default class VoxelTerrain {
       }
     }
     this.known.clear()
+    // (edits that came over the old connection and were not put in yet: asked for again too)
+    for (const key of this.editsIn.keys()) this.asked.set(key, now)
+    this.editsIn.clear()
     for (const key of this.resyncing) this.asked.set(key, now)
     // every question again at once (the old connection's went unanswered)
     const flat: number[] = []
@@ -476,8 +556,10 @@ export default class VoxelTerrain {
     if (old) for (const i of old.keys()) if (!fresh.has(i)) lost = true
     let changed = 0
     for (const [i, id] of fresh) if (old?.get(i) !== id) changed++
-    if (lost || changed > RESYNC_BLOCKS) {
+    // (behind the entering screen any change at all: each chunk is meshed once, when all are in)
+    if (lost || changed > (this.holding ? 0 : RESYNC_BLOCKS)) {
       this.world.setChunkEdits(cx, cz, packed)
+      this.sent++
       this.worker.postMessage({ type: 'remake', cx, cz, edits: this.world.editsOf(cx, cz) })
       return
     }
@@ -516,6 +598,7 @@ export default class VoxelTerrain {
     if (on === this.loadingOn) return
     this.loadingOn = on
     this.worker.postMessage({ type: 'loading', on })
+    if (!on) this.setHold(false)
   }
   private loadingOn = false
 
@@ -552,6 +635,7 @@ export default class VoxelTerrain {
     // a camera or view distance that is not a number would put every chunk out of range: all of them
     // dropped, the land gone for seconds while it came again (never let one bad frame do that)
     if (!Number.isFinite(this.camera.position.x) || !Number.isFinite(this.camera.position.z) || !Number.isFinite(this.radius + this.meshMargin)) return
+    this.takeSomeEdits()
     this.applyRegions(this.loading ? Math.max(this.regionRebuilds, LOADING_REBUILDS) : this.regionRebuilds)
     this.cull()
     if (this.remote && this.asked.size && performance.now() >= this.retryAt) this.retryAsks()
@@ -582,7 +666,7 @@ export default class VoxelTerrain {
         if (prev === mesh) continue
         if (prev === undefined && this.remote && !this.known.has(key)) {
           // multiplayer: the chunk's edits first, then the chunk
-          if (!this.asked.has(key)) {
+          if (!this.asked.has(key) && !this.editsIn.has(key)) {
             this.asked.set(key, now)
             ask.push(cx + dx, cz + dz)
           }
@@ -623,7 +707,10 @@ export default class VoxelTerrain {
       }
     }
     if (drop.length) this.worker.postMessage({ type: 'drop', keys: drop })
-    if (want.length) this.worker.postMessage({ type: 'want', chunks: want })
+    if (want.length) {
+      this.sent++
+      this.worker.postMessage({ type: 'want', chunks: want })
+    }
   }
 
   /** a first launch: the atlas's block pictures painted by the worker (atlas.ts paintAtlasIdle); their pixels */
@@ -634,7 +721,7 @@ export default class VoxelTerrain {
     })
   private atlasWaiter: ((px: ArrayBuffer | null) => void) | null = null
 
-  private onWorker = (e: MessageEvent<DataMsg | MeshMsg | RegionMsg | PatchMsg | { type: 'atlas'; px: ArrayBuffer }>) => {
+  private onWorker = (e: MessageEvent<DataMsg | MeshMsg | RegionMsg | PatchMsg | { type: 'left'; gen: number; id: number; n: number } | { type: 'atlas'; px: ArrayBuffer }>) => {
     const m = e.data
     if (m.type === 'atlas') {
       this.atlasWaiter?.(m.px)
@@ -642,6 +729,12 @@ export default class VoxelTerrain {
       return
     }
     if (m.gen !== this.gen) return
+    if (m.type === 'left') {
+      this.leftAsked = false
+      this.leftAt = m.id
+      this.left = m.n
+      return
+    }
     if (m.type === 'region' || m.type === 'patch') {
       const q = this.regionQueue
       // a whole region makes what is still waiting for it useless

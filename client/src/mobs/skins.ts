@@ -468,6 +468,21 @@ const cart: Painter = (part, face, x, y, w, h) => {
   return noisy([70, 70, 78], x, y, 1405, 0.12)
 }
 
+/** a boat: oak planks along the hull, a dark rail round the top, pale seats and oars (parts: BOAT_PARTS) */
+const boat: Painter = (part, face, x, y, w, h) => {
+  const oak: Rgb = [168, 122, 72]
+  // the oars, their blades with a blue band
+  if (part >= 11) return (part === 12 || part === 14) && (x === 1 || x === w - 2) ? noisy([74, 140, 196], x, y, 1901, 0.08) : noisy([206, 170, 116], x, y, 1902, 0.1)
+  if (part === 9 || part === 10) return noisy(y === 0 || y === h - 1 ? [164, 124, 78] : [204, 164, 108], x, y, 1903, 0.1)
+  if (part === 6) return noisy([96, 64, 38], x, y, 1904, 0.12)
+  // the floor: planks along the boat
+  if (part === 0 || part === 7 || part === 8) return noisy(face === 'top' && x % 4 === 3 ? shade(oak, 0.62) : shade(oak, 0.86), x, y, 1905, 0.12)
+  // the sides: the rail on top, then planks one over the other
+  if (face === 'top' || (y === 0 && face !== 'bottom')) return noisy([112, 76, 44], x, y, 1906, 0.12)
+  if (y % 3 === 0) return noisy(shade(oak, 0.66), x, y, 1907, 0.1)
+  return noisy(hash(Math.floor(x / 7), Math.floor(y / 3), 1908) > 0.5 ? shade(oak, 1.06) : oak, x, y, 1909, 0.12)
+}
+
 /** a voidstalker: black, faintly violet, two glowing eyes */
 const voidstalker: Painter = (part, face, x, y) => {
   if (part === 0 && face === 'front' && y === 4 && (x === 1 || x === 2 || x === 5 || x === 6)) return x === 1 || x === 6 ? [190, 120, 255] : [240, 200, 255]
@@ -648,6 +663,7 @@ const PAINTERS: Record<string, Painter> = {
   25: tusker,
   26: townsfolk(PEDDLER),
   27: cart,
+  35: boat,
   30: voidstalker,
   31: wyrm,
   32: revenant

@@ -10,9 +10,8 @@ body {
 }
 
 /*
- * Build Ground has no title page (the user, 2026-12-16): the game loads straight into a room's lobby.
- * .menu is the pause menu (Esc): Resume, the room choices (Public Room / Play Alone / With Friends),
- * Options. Its buttons are carved stone with a green glow on hover.
+ * The title page has its own stylesheet (ui/title/title.css).
+ * .menu is the pause menu (Esc): Resume, Invite Friends (a private room), Options, Exit to Title. Its buttons are carved stone with a green glow on hover.
  */
 .menu-title {
   margin: -6vh 0 3vh;
@@ -31,7 +30,7 @@ body {
   text-shadow: 1px 1px 0 #000;
 }
 .menu-room:empty { display: none; }
-/* how many are playing now: bottom left of the pause menu */
+/* how many are playing now: bottom left of the title page */
 .online-count {
   position: absolute;
   left: 12px;
@@ -97,25 +96,6 @@ body {
   .menu .button { padding: 6px; margin-bottom: 8px; }
   .menu #play { font-size: 1.2rem; }
 }
-
-/* the way in could not be made (no server, a dropped connection, idle too long): the boot screen's look,
-   what happened, and a way back in (it tries again by itself when the server was the trouble) */
-.connect-screen .cs-msg {
-  z-index: 1;
-  max-width: min(460px, 88vw);
-  font-size: 16px;
-  line-height: 1.45;
-  text-align: center;
-  color: #e4e4ee;
-  text-shadow: 1px 1px 0 #000;
-}
-.connect-screen .cs-retry { z-index: 1; min-height: 18px; font-size: 13px; color: #cfd6c8; text-shadow: 1px 1px 0 #000; }
-.connect-screen .cs-buttons { z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 10px; }
-.connect-screen .cs-row { display: flex; gap: 8px; width: min(360px, 88vw); }
-.connect-screen .cs-row .button { flex: 1 1 0; width: auto; margin: 0; }
-.connect-screen .button { width: min(360px, 88vw); margin: 0; box-sizing: border-box; border: 2px solid; border-color: #b9b9b9 #4a4a4a #4a4a4a #b9b9b9; box-shadow: 0 0 0 2px #111; text-shadow: 2px 2px 0 #333; }
-.connect-screen .cs-play { font-size: 1.4rem; background: linear-gradient(#5fc23f, #3e8f2a); border-color: #9be87c #24581a #24581a #9be87c; text-shadow: 2px 2px 0 #1d4a14; }
-.connect-screen .button:disabled { filter: saturate(0.6) brightness(0.85); cursor: progress; }
 
 .menu {
   z-index: 1;
@@ -287,7 +267,6 @@ body {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 .player-badge #player-name { overflow: hidden; text-overflow: ellipsis; }
-/* only on the title screen: in game (pause menu) the corner belongs to the minimap */
 .menu.hidden .player-badge { display: none; }
 @media (max-width: 600px) {
   .player-badge { top: calc(8px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); padding: 4px 10px; gap: 8px; font-size: 0.85rem; max-width: calc(100vw - 16px); }
@@ -2063,9 +2042,6 @@ body.mobile.oneblock:not(.portrait) .tc-top { right: calc(12px + var(--safe-r) +
   transition: opacity 0.35s ease;
   --p: 4%;
 }
-/* the connect screen: the fort stands built */
-.connect-screen { --p: 100%; }
-.connect-screen .fort .drop { display: none; }
 .enter-screen.gone { opacity: 0; pointer-events: none; }
 .enter-screen .es-stars {
   position: absolute;
@@ -2255,31 +2231,12 @@ body.mobile .ground-btn { font-size: 0.8rem; padding: 4px 8px 3px; }
     linear-gradient(#fff, #fff) 11.25px 3.75px / 1.5px 4px no-repeat;
 }
 
-/* Build Ground with friends (ui/friends): the With Friends and Invite panels, in the busy panel's box */
+/* Build Ground with friends (ui/friends): the Invite panel, in the busy panel's box */
 .friends-box { display: flex; flex-direction: column; gap: 10px; }
 .friends-box .busy-title { margin-bottom: 0; }
 .friends-box .button { width: 100%; margin: 0; box-sizing: border-box; }
 .friends-note { font-size: 0.85rem; color: #b0b0b0; }
 .friends-or { margin-top: 6px; font-size: 0.85rem; color: #d0d0d0; }
-.friends-join { display: flex; gap: 8px; margin: 0; }
-.friends-join input {
-  flex: 1;
-  min-width: 0;
-  padding: 6px 8px;
-  font: inherit;
-  font-size: 1.1rem;
-  letter-spacing: 2px;
-  text-align: center;
-  text-transform: uppercase;
-  color: #fff;
-  background: #000;
-  border: 2px solid #a0a0a0;
-  border-radius: 0;
-  outline: none;
-}
-.friends-join input:focus { border-color: #fff; }
-.friends-join input::placeholder { letter-spacing: 0; text-transform: none; color: #777; }
-.friends-box .friends-join .button { width: auto; flex: 0 0 auto; padding-inline: 18px; }
 .friends-error { min-height: 1.1em; font-size: 0.85rem; color: #ff9c9c; }
 .friends-error.ok { color: #a8f08c; }
 .friends-code {

@@ -24,10 +24,10 @@ const colyseusClient = async () => (await import('@colyseus/sdk')).Client
 export const preloadMultiplayer = () => void import('@colyseus/sdk').catch(() => {})
 
 /**
- * The way in starts with the page (no title page: the game goes straight into a room). What the first
- * join needs is asked for now, side by side, while the engine starts: the Colyseus code, this browser's
- * guest key, Quick Play's pick (publicWay: the way in is Quick Play's) and, once the SDK is in, the
- * matchmaker's endpoint. One after another once the boot was over, they took about 3 s on a phone on 4G.
+ * What a join needs, asked for ahead and side by side: the Colyseus code, this browser's guest key and,
+ * once the SDK is in, the matchmaker's endpoint. One after another they took about 3 s on a phone on 4G.
+ * With the page's start when a link opened the game for a room; else as the title's Private Room or
+ * Multiplayer page opens (ui/title/maps.ts; publicWay: Quick Join's pick too). Single player asks nothing.
  */
 export const warmJoin = (publicWay: boolean) => {
   preloadMultiplayer()
@@ -86,7 +86,11 @@ export type Welcome = {
 export type WorldTarget = { worldId?: string; create?: boolean; publicName?: string; invite?: string; visit?: boolean; private?: boolean; mode?: GameMode; difficulty?: Difficulty }
 
 const LAST_WORLD_KEY = 'mc-last-world'
-/** a world open on another pod (only Bloxity can route there): retries after these delays, then WorldBusyError */
+/** a room in the matchmaker's directory */
+type DirectoryRoom = { id?: string; roomId?: string; joinUrl?: string; metadata?: { worldId?: string } }
+/** the directory's answer is waited for this long (ms) */
+const DIRECTORY_MS = 4000
+/** a world open on another pod and not in the directory (joinOnItsPod): retries after these delays, then WorldBusyError */
 const BUSY_BACKOFF = [1000, 2000, 4000]
 /**
  * after a drop (a deploy or scale-down replaces the pod): the old pod may still be saving the world
@@ -106,6 +110,12 @@ export const CLOSE_AFK = 4102
 export class WorldBusyError extends Error {
   constructor(public worldId: string) {
     super(`world ${worldId} is busy on another server`)
+  }
+}
+/** the player went elsewhere while this join was running: its room was let go again */
+export class JoinGivenUp extends Error {
+  constructor() {
+    super('given up')
   }
 }
 const WORLD_ID_RE = /^W\d{2,6}$/
@@ -277,6 +287,17 @@ export default class Network {
   get connected() {
     return this.room !== null
   }
+  /** counts the joins and leaves: a join that finds another number when it gets its room lets it go */
+  private run = 0
+  /** a room just got, still wanted? (else it is left, and the join ends) */
+  private wanted(room: Room, run: number) {
+    if (run === this.run) return room
+    void room.leave(true)
+    throw new JoinGivenUp()
+  }
+
+  /** the room is this device's own (single player: solo/room.ts), nobody else is or can be in it */
+  solo = false
 
   /** Join options: the Boxity token (verified on the server) + the look (ids only). */
   /** the world this connection is for (reconnects go back to it) */
@@ -316,8 +337,10 @@ export default class Network {
     const sdk = boxity.sdk
     if (!sdk) throw new Error('Boxity SDK missing; cannot reach the matchmaker')
     const started = Date.now()
+    const run = this.run
     let attempt = 0
     for (;;) {
+      if (run !== this.run) throw new JoinGivenUp()
       try {
         // (the first: asked for as the page started, warmJoin; if that failed, asked again now)
         const early = takeEarlyEndpoint()
@@ -327,8 +350,9 @@ export default class Network {
         // 1 world = 1 room: joinOrCreate finds the world's live room or opens it; a new world is a create
         return 'createWorld' in options && options.createWorld ? await client.create(ROOM_NAME, options) : await client.joinOrCreate(ROOM_NAME, options)
       } catch (e) {
-        // the world runs on another pod: the caller retries with a fresh resolve (see join)
-        if (isWorldBusy(e)) throw e
+        // the world runs on another pod: the caller retries with a fresh resolve (see join); a map that is
+        // full, gone or needs its code says so at once (asking again for a minute would not change it)
+        if (isWorldBusy(e) || isWorldFull(e) || isWorldMissing(e) || isBadInvite(e) || isWorldInactive(e) || isWorldPrivate(e)) throw e
         const waited = Date.now() - started
         if (waited > RESOLVE_DEADLINE) throw e
         const delay = RESOLVE_BACKOFF[Math.min(attempt++, RESOLVE_BACKOFF.length - 1)]
@@ -347,15 +371,42 @@ export default class Network {
     if (!HOSTING_ID) {
       return new (await colyseusClient())(localServerUrl()).joinById(roomId, options)
     }
-    const { playUrl } = getBloxityEnv()
-    const res = await fetch(`${playUrl}/v1/dir/${encodeURIComponent(HOSTING_ID)}/list`)
-    if (!res.ok) throw new Error(`room directory ${res.status}`)
-    const data = await res.json()
-    const rooms: { id?: string; roomId?: string; joinUrl?: string }[] = data?.rooms ?? data ?? []
-    const entry = rooms.find(r => r.id === roomId || r.roomId === roomId)
+    const entry = (await this.directory()).find(r => r.id === roomId || r.roomId === roomId)
     if (!entry?.joinUrl) throw new Error('room not listed')
     this.relayRoomId = entry.joinUrl.split('/').pop() || ''
     return new (await colyseusClient())(entry.joinUrl).joinById(roomId, options)
+  }
+
+  /** the matchmaker's list of the game's live rooms on every pod (server: legion-room-reporter.ts) */
+  private async directory(): Promise<DirectoryRoom[]> {
+    const res = await fetch(`${getBloxityEnv().playUrl}/v1/dir/${encodeURIComponent(HOSTING_ID)}/list`, { cache: 'no-store', signal: AbortSignal.timeout(DIRECTORY_MS) })
+    if (!res.ok) throw new Error(`room directory ${res.status}`)
+    const data = await res.json()
+    const rooms = data?.rooms ?? data
+    return Array.isArray(rooms) ? rooms : []
+  }
+
+  /**
+   * The map runs on another pod than the one the matchmaker picked (more players than one pod holds): that
+   * pod is found in the directory by the map's id, and joined there. null: not listed (a private map, one
+   * just opened) or not to be had there; the caller asks the matchmaker again.
+   */
+  private async joinOnItsPod(options: ReturnType<Network['joinOptions']>): Promise<Room | null> {
+    const worldId = this.target.worldId
+    if (!HOSTING_ID || !worldId) return null
+    try {
+      const entry = (await this.directory()).find(r => r.metadata?.worldId === worldId)
+      if (!entry?.joinUrl) return null
+      const relay = entry.joinUrl.split('/').pop() || ''
+      const room = await new (await colyseusClient())(entry.joinUrl).joinOrCreate(ROOM_NAME, options)
+      this.relayRoomId = relay
+      return room
+    } catch (e) {
+      // (full there: said at once, as from the matchmaker's pod)
+      if (isWorldFull(e)) throw e
+      console.warn(`[multiplayer] ${worldId} could not be joined on its own server`, e)
+      return null
+    }
   }
 
   /**
@@ -366,6 +417,8 @@ export default class Network {
   join = async (target: WorldTarget = {}, retryBusy = true): Promise<WorldSnapshot> => {
     // the matchmaker and the player's identity are the SDK's: it may still be on its way (the menu waits
     // for it 1.5 s at most, main.ts)
+    const run = ++this.run
+    this.solo = false
     await boxity.ready
     this.target = target.create ? target : { worldId: target.worldId && WORLD_ID_RE.test(target.worldId) ? target.worldId : defaultWorld(), invite: target.invite, visit: target.visit }
     this.guestKey = await boxity.guestKey()
@@ -395,15 +448,20 @@ export default class Network {
         }
       } catch (e) {
         if (!isWorldBusy(e)) throw e
+        room = await this.joinOnItsPod(options)
+        if (room) break
         if (attempt >= backoff.length) throw new WorldBusyError(this.target.worldId ?? '')
         console.warn(`[multiplayer] ${this.target.worldId} is busy on another server, retrying in ${backoff[attempt]}ms`)
         await sleep(backoff[attempt])
+        if (run !== this.run) throw new JoinGivenUp()
       }
     }
 
+    this.wanted(room, run)
     const welcome = this.waitWelcome()
-    await this.attach(room, options.token ?? null)
+    await this.attach(room, options.token ?? null, run)
     const w = await welcome
+    if (run !== this.run) throw new JoinGivenUp()
     // from now on this connection is for that world (a new world got its id from the server)
     if (w?.world) {
       this.worldId = w.world
@@ -420,7 +478,7 @@ export default class Network {
         }
       }
       // this device's list (a guest's My Worlds)
-      rememberWorld(w.world, invite)
+      rememberWorld(w.world, invite, w.publicName, !!w.private)
     }
 
     const s = room.state
@@ -432,6 +490,18 @@ export default class Network {
       difficulty: s.peaceful ? 'peaceful' : 'normal',
       welcome: w
     }
+  }
+
+  /** single player: into the map its worker runs (solo/), as into a room, with no server at all */
+  joinSolo = async (room: Room): Promise<WorldSnapshot> => {
+    const run = ++this.run
+    this.solo = true
+    this.target = {}
+    this.worldId = ''
+    const welcome = this.waitWelcome()
+    await this.attach(room, null, run)
+    const s = room.state
+    return { seed: s.seed, gen: s.gen, time: s.time, mode: 'creative', difficulty: 'normal', welcome: await welcome }
   }
 
   /** resolves with the server's welcome (or null after 4 s) */
@@ -449,10 +519,10 @@ export default class Network {
     })
   }
 
-  private async attach(room: Room, token: string | null) {
+  private async attach(room: Room, token: string | null, run: number) {
     // no SDK auto-reconnect: the server keeps no seat for a dropped player (no allowReconnection), so its
     // 15 tries only held the leave back about a minute on a frozen screen. A drop goes to onLeave at once:
-    // a rejoin on the platform (rejoinAfterDrop), else the connect screen (ui)
+    // a rejoin on the platform (rejoinAfterDrop), else the local lobby, tried again (ui)
     room.reconnection.enabled = false
     // ask for our saved position / stats / inventory now, right behind the join's acknowledgement (the SDK
     // sent it before join resolved): the server answers right after the first full state, not one more
@@ -464,6 +534,7 @@ export default class Network {
       if (room.state && room.state.seed) resolve()
       else room.onStateChange.once(() => resolve())
     })
+    this.wanted(room, run)
 
     this.room = room
     this.joinedWithToken = token
@@ -562,13 +633,14 @@ export default class Network {
     room.onMessage('afk_kick', (m: { minutes?: number }) => (this.afkMinutes = m.minutes ?? 10))
 
     room.onLeave(code => {
-      const wasConnected = this.room === room
+      // (left by the player: another room, or their own map, may be on by the time this one's end is heard)
+      if (this.room !== room) return
       this.room = null
       this.remotePlayers.clear()
       boxity.updateRoom('')
       // normal leave is 1000 / consented; kicked (idle, or the same account joined again): stay out;
       // anything else: resolve again and rejoin
-      if (wasConnected && !this.reconnecting) {
+      if (!this.reconnecting) {
         const kicked = code === CLOSE_AFK || code === CLOSE_REPLACED
         if (code !== 1000 && !kicked && HOSTING_ID) void this.rejoinAfterDrop()
         else this.onDisconnect && this.onDisconnect(code)
@@ -577,20 +649,27 @@ export default class Network {
   }
 
   private async rejoinAfterDrop() {
+    const run = this.run
     try {
       let room: Room | null = null
       for (let attempt = 0; !room; attempt++) {
         try {
           room = await this.joinViaMatchmaker(this.joinOptions())
         } catch (e) {
-          if (!isWorldBusy(e) || attempt >= REJOIN_BUSY_BACKOFF.length) throw e
+          if (!isWorldBusy(e) || run !== this.run) throw e
+          // (others of the map may be back already, on another pod)
+          room = await this.joinOnItsPod(this.joinOptions())
+          if (room) break
+          if (attempt >= REJOIN_BUSY_BACKOFF.length || run !== this.run) throw e
           await sleep(REJOIN_BUSY_BACKOFF[attempt])
         }
       }
-      await this.attach(room, this.joinOptions().token ?? null)
+      await this.attach(this.wanted(room, run), this.joinOptions().token ?? null, run)
       this.last.x = NaN
       this.onReattach?.(room.state.seed, room.state.gen || 1)
     } catch (e) {
+      // (the player went back to the title meanwhile)
+      if (run !== this.run) return
       console.error('[multiplayer] rejoin failed', e)
       this.onDisconnect && this.onDisconnect()
     }
@@ -602,7 +681,7 @@ export default class Network {
    */
   onUserChanged = async () => {
     const room = this.room
-    if (!room || this.reconnecting) return
+    if (!room || this.solo || this.reconnecting) return
     const token = boxity.getToken()
     if (token === this.joinedWithToken) return
     // the same account with a fresh token (the portal renews it now and then): the room needs nothing.
@@ -613,6 +692,7 @@ export default class Network {
       return
     }
     this.reconnecting = true
+    const run = this.run
     const roomId = room.roomId
     const relay = this.relayRoomId
     try {
@@ -629,20 +709,22 @@ export default class Network {
       } else {
         next = await this.joinViaMatchmaker(options)
       }
-      await this.attach(next, options.token ?? null)
+      await this.attach(this.wanted(next, run), options.token ?? null, run)
       this.last.x = NaN
       this.onReattach?.(next.state.seed, next.state.gen || 1)
     } catch (e) {
+      if (run !== this.run) return
       console.warn('[multiplayer] rejoin with new identity failed, matchmaking again', e)
       try {
         const options = this.joinOptions()
         const next = HOSTING_ID
           ? await this.joinViaMatchmaker(options)
           : await new (await colyseusClient())(localServerUrl()).joinOrCreate(ROOM_NAME, options)
-        await this.attach(next, options.token ?? null)
+        await this.attach(this.wanted(next, run), options.token ?? null, run)
         this.last.x = NaN
         this.onReattach?.(next.state.seed, next.state.gen || 1)
       } catch (e2) {
+        if (run !== this.run) return
         console.error('[multiplayer] could not reconnect', e2)
         this.onDisconnect && this.onDisconnect()
       }
@@ -709,9 +791,11 @@ export default class Network {
     for (const cb of this.furnaceReplies.values()) cb()
     this.furnaceReplies.clear()
     const room = this.room
+    this.run++
     this.room = null
     this.remotePlayers.clear()
     this.last.x = NaN
+    this.solo = false
     boxity.updateRoom('')
     room && room.leave()
   }

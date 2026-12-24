@@ -58,7 +58,7 @@ export type WorldSave = {
   furnaces: unknown
   chests: unknown
   waypoints: unknown
-  /** fed, bred and tamed animals (content phase 6; older saves have none) */
+  /** fed, bred and tamed animals (content phase 6; older saves have none); a Build Ground's carts and boats */
   mobs?: unknown
   /** what is written on signs (2026-12; older saves have none) */
   signs?: unknown

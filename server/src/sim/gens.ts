@@ -23,5 +23,12 @@ export const GEN_VOID = 100
  * worlds are grounds now.) Every generation version from GEN_VOID up is a made world, not natural land.
  */
 export const GEN_GROUND = 101
-/** a made world (One Block's void, the Build Ground): no natural land, villages, realms or gates */
+/**
+ * The Build Ground with land on it (valley.ts; 2026-12-24): the same lobby, gate and square, the square a
+ * small landscape. Every new map is one; a flat ground (GEN_GROUND) with builds on it stays flat for good.
+ */
+export const GEN_VALLEY = 102
+/** a Build Ground of either kind (ground.ts): the lobby, the gate and one square to build on */
+export const isGroundGen = (gen: number | undefined) => gen === GEN_GROUND || gen === GEN_VALLEY
+/** a made world (One Block's void, the Build Grounds): no natural land, villages, realms or gates */
 export const isMadeWorld = (gen: number | undefined) => (gen ?? 1) >= GEN_VOID

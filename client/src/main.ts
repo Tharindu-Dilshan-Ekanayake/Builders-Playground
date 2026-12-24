@@ -25,6 +25,7 @@ import Drips from './world/drips'
 import Beams from './beams'
 import type { EffectName } from './audio/effects'
 import { OPAQUE } from '../../server/src/sim/blocks.ts'
+import { MobType } from '../../server/src/sim/mobs.ts'
 import { ACT_BOW, ACT_EAT, ACT_GUARD, ACT_HURT, ACT_MINE, ACT_SIT, ACT_SNEAK, ACT_SPRINT, DAY_LENGTH, HEIGHT, SEA_LEVEL } from '../../server/src/sim/constants.ts'
 import { MIDNIGHT, SUN_SETS, daylight, isDaytime, timeOfDay } from '../../server/src/sim/time.ts'
 import GameWorld, { LOCAL_SKY_TIME } from './world'
@@ -40,14 +41,14 @@ import { frameClock, isMobile } from './utils'
 import { stepKindOf } from './audio/underfoot'
 import { supportBlock } from './control/physics'
 import { Color, type BufferGeometry, type Mesh, type Object3D } from 'three'
-import { publicWayIn } from './ui/rooms'
+import { openedForRoom } from './ui/rooms'
 
 // boot timeline (performance marks 'mb:*': read by the load-time test; a handful, once)
 performance.mark('mb:main')
 // block item icons: drawn from the atlas when first shown (none at boot)
 setBlockIconPainter(blockIcon)
-// the way into a room starts now, beside the engine's start (network warmJoin: no title page)
-warmJoin(publicWayIn())
+// opened for a room (an invite link, Boxity's Join button): the way in starts now, beside the engine's start
+if (openedForRoom()) warmJoin(false)
 
 // content is data (server/src/sim/content): every recipe, drop and item reference must resolve.
 // Checked in dev only (and by the server at every start): left out of the production bundle.
@@ -118,7 +119,7 @@ const weather = new Weather(scene, camera)
 weather.onStrike = distance => audio.thunder(distance)
 const control = new Control(scene, camera, player, terrain, audio)
 
-// no title page (the user, 2026-12-16): nothing is generated or drawn until the room's lobby comes in
+// the title page is a picture of its own (ui/title): nothing is generated or drawn until a map is chosen
 await nextTask()
 
 // multiplayer (Colyseus through the Boxity matchmaker)
@@ -243,6 +244,11 @@ const caveDepth = (x: number, y: number, z: number) => {
   return sum / (CAVE_SAMPLES.length / 2)
 }
 world.renderer.onSound = (type, kind, x, y, z) => audio.playMobSound(type, kind, x, y, z)
+// rowing: drops off the oar and a small plash
+world.onRow = (x, y, z) => {
+  particles.row(x, y, z)
+  audio.playEffectAt('drip', x, y, z, 12)
+}
 /** the ambience follows the place: a cave (no sky above, below sea level), else day or night */
 let placeTimer = 0
 const updatePlace = () => {
@@ -340,6 +346,8 @@ let warmGeometry: BufferGeometry | null = null
 /** what will be drawn: the scene's meshes (the hand's too), the terrain's and the other players' avatars (they come later) */
 const warmObjects = () => {
   hand.setWarm(true)
+  // (boats: the one creature-like thing on the Build Ground; carts share its shader)
+  world.renderer.prepare(MobType.boat)
   const list: Object3D[] = []
   scene.traverse(o => {
     if ((o as Mesh).material) list.push(o)
@@ -400,6 +408,32 @@ ui.warmShaders = () => warmStep(Infinity)
 // entering screen waits for the programs compiled a task at a time (warmShadersSoon) instead
 ui.enterScreen.waitFor = () => shadersWarm
 
+/**
+ * Single player: the map's picture in the list, from what the player sees as they pause or leave (never in
+ * play: reading the screen back holds the page up for a moment). Drawn small, a few KB as a JPEG.
+ */
+const PICTURE_W = 212
+const PICTURE_H = 120
+ui.snapshot = () => {
+  const from = renderer.domElement
+  if (!terrain.active || !from.width || !from.height) return ''
+  // (the drawing buffer is empty again after each frame: this one is drawn for the picture, without the hand)
+  const hand0 = hand.anchor.visible
+  hand.anchor.visible = false
+  renderer.render(scene, camera)
+  hand.anchor.visible = hand0
+  const to = document.createElement('canvas')
+  to.width = PICTURE_W
+  to.height = PICTURE_H
+  const g = to.getContext('2d')
+  if (!g) return ''
+  // the middle of the view, filling the picture
+  const k = Math.min(from.width / PICTURE_W, from.height / PICTURE_H)
+  const w = PICTURE_W * k
+  const h = PICTURE_H * k
+  g.drawImage(from, (from.width - w) / 2, (from.height - h) / 2, w, h, 0, 0, PICTURE_W, PICTURE_H)
+  return to.toDataURL('image/jpeg', 0.75)
+}
 
 // Boxity ad breaks: freeze the simulation and mute; resume afterwards
 boxity.onAdBreak.on(active => {
@@ -546,8 +580,8 @@ let lastTick = 0
   }
   skyMood.cave += (caveTarget - skyMood.cave) * Math.min(1, delta * 1.5)
   if (skyMood.cave < 0.001) skyMood.cave = 0
-  // Boxity events: the room's server's values
-  eventKnobs.use(!ui.playing ? 'none' : world.online ? 'room' : 'local')
+  // Boxity events: the room's server's values (single player: none, it asks no server for anything)
+  eventKnobs.use(!ui.playing || network.solo ? 'none' : world.online ? 'room' : 'local')
   if (world.local !== skyLocal) {
     if (skyLocal && world.online) shownHour ??= timeOfDay(LOCAL_SKY_TIME)
     skyLocal = world.local
@@ -604,11 +638,11 @@ let lastTick = 0
     (control.using === 'eat' ? ACT_EAT : 0) |
     (control.using === 'bow' ? ACT_BOW : 0) |
     (control.using === 'shield' ? ACT_GUARD : 0) |
-    (control.sitting ? ACT_SIT : 0) |
+    (control.sitting || control.riding?.boat ? ACT_SIT : 0) |
     (control.survival.hurtFlash ? ACT_HURT : 0)
 
   renderer.info.reset()
-  // between rooms (no world: under the boot or connect screen) there is nothing to draw
+  // no world (under the boot screen, or the title page): there is nothing to draw
   const idleTitle = !ui.playing && !terrain.active
   // the hand is drawn in the same pass, last (one render call a frame)
   hand.prepare()
@@ -640,13 +674,14 @@ let lastTick = 0
     // the shaders, one new program per task from now: the local lobby's entering screen waits for them
     // (the land comes from the worker meanwhile), a room entered later finishes the rest at once
     setTimeout(warmShadersSoon, 0)
-    setTimeout(() => warmIcons(mayWarm), 3000)
+    // (LOW: 3 ms at a time, so a slow phone's title page keeps most of each frame free)
+    setTimeout(() => warmIcons(mayWarm, quality.get().name === 'LOW' ? 3 : 6), 3000)
     // "N playing now" on the title: ask while on the menu, say hello once a minute while in a world
     const onlineEl = document.querySelector<HTMLElement>('#online-count')
     if (onlineEl) {
       startOnlineCount(
         () => ui.playing,
-        () => false,
+        () => network.solo,
         n => {
           onlineEl.classList.toggle('hidden', !n || n < 1)
           if (n && n >= 1) onlineEl.querySelector('span')!.textContent = `${n} playing now`
@@ -654,7 +689,7 @@ let lastTick = 0
       )
     }
     boxity.loadingEnd()
-    // the boot screen goes once the room's lobby is in too (ui: no title page)
+    // the boot screen goes: the title page is under it (or once the lobby is in, opened for a room)
     ui.firstFrame()
   }
 })()

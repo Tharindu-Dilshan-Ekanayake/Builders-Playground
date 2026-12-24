@@ -14,16 +14,17 @@ import VoxelTerrain from '../voxel'
 import Control from '../control'
 import Network from '../network'
 import { removalResult } from '../../../server/src/sim/removal.ts'
-import { FLAG_BABY, FLAG_SHEARED, FLAG_TAMED, MOB_DEFS } from '../../../server/src/sim/mobs.ts'
-import { B, LIGHT_EMIT, SOLID } from '../../../server/src/sim/blocks.ts'
+import { FLAG_BABY, FLAG_SHEARED, FLAG_TAMED, MOB_DEFS, MobType } from '../../../server/src/sim/mobs.ts'
+import { B, LIGHT_EMIT, LIQUID, SOLID } from '../../../server/src/sim/blocks.ts'
 import { FOOD } from '../../../server/src/sim/items.ts'
 import { XP_ORB } from '../../../server/src/sim/xp.ts'
 import { ITEM_REGISTRY } from '../../../server/src/sim/content/index.ts'
 import { editKey } from '../../../server/src/sim/voxel.ts'
-import { GEN_GROUND } from '../../../server/src/sim/gens.ts'
+import { isGroundGen } from '../../../server/src/sim/gens.ts'
 import { inGround } from '../../../server/src/sim/ground.ts'
 import LocalEffects from '../effects'
 import SignText from '../voxel/signText'
+import { BOAT_SEAT } from '../../../server/src/sim/boats.ts'
 import { packSign, unpackSign } from '../../../server/src/sim/signs.ts'
 import Inventory, { applyInvOp, consumeForPlace, eatHeld, wearForAttack, wearForBreak, type InvOp, type Slots } from '../inventory'
 import { cleanSlots } from '../../../server/src/sim/chests.ts'
@@ -36,6 +37,8 @@ import { SUN_RISES, SUN_SETS } from '../../../server/src/sim/time.ts'
 export const LOCAL_SKY_TIME = (SUN_RISES + SUN_SETS) / 2
 
 const STATS_EVERY = 5
+/** a rider's push is sent at most this often (the simulation steps 10 times a second) */
+const PUSH_GAP_MS = 90
 
 export default class GameWorld {
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, terrain: VoxelTerrain, control: Control, network: Network) {
@@ -78,7 +81,11 @@ export default class GameWorld {
     control.onPlaceCart = (x, y, z) => this.placeCart(x, y, z)
     control.onRidePush = push => this.ridePush(push)
     control.onDismount = () => {
-      if (this.riding !== null) this.useMob(String(this.riding), 27, 0, 0)
+      if (this.riding !== null) this.useMob(String(this.riding), MobType.cart, 0, 0)
+    }
+    control.onLeaveRide = () => {
+      control.onDismount?.()
+      this.letGo()
     }
     this.hurtNetwork = m => Date.now() - m.hurtAt < 300
 
@@ -110,6 +117,8 @@ export default class GameWorld {
     network.onAttach = () => {
       this.seq = 0
       this.pending = []
+      // (a room just joined: nothing of the last one is ridden any more)
+      this.letGo()
     }
     network.onInvState = (seq, snap, chest) => {
       const inv = this.inventory
@@ -134,7 +143,7 @@ export default class GameWorld {
     // fights between players
     control.onAttack = (raycaster, maxDistance, crit, assist) => {
       // touch: a creature close to the crosshair counts as aimed at (aiming by dragging is hard)
-      const id = this.renderer.pick(raycaster, maxDistance) ?? (assist ? this.assistTarget(raycaster.ray, maxDistance) : null)
+      const id = this.renderer.pick(raycaster, maxDistance, this.ownBoat()) ?? (assist ? this.assistTarget(raycaster.ray, maxDistance) : null)
       if (!id) return false
       this.attack(id, crit)
       const m = this.renderer.smoothed.get(id)
@@ -148,7 +157,7 @@ export default class GameWorld {
     }
     // right-click on a mob: feed, tame, shear, sit
     control.onUseMob = (raycaster, maxDistance) => {
-      const id = this.renderer.pick(raycaster, maxDistance)
+      const id = this.renderer.pick(raycaster, maxDistance, this.ownBoat())
       if (!id) return false
       const m = this.mobSnapshot(id)
       return !!m && this.useMob(id, m.type, m.flags ?? 0, m.v ?? 0)
@@ -169,35 +178,92 @@ export default class GameWorld {
   effects: LocalEffects
   /** something to see and hear at (x, y, z): machines (pistons, buttons, launchers), moss, a puff */
   onSpell?: (kind: string, x: number, y: number, z: number) => void
-  /** content phase 11: the cart the player rides (null: none); a cart's chest / funnel opened (its size) */
+  /** content phase 11: the cart (horse, boat) the player rides (null: none); a cart's chest / funnel opened (its size) */
   riding: number | null = null
   onCartOpen?: (size: number) => void
-  private pushSent = ''
+  /** the player got into a boat; an oar's stroke in the water at (x, y, z) */
+  onBoard?: () => void
+  onRow?: (x: number, y: number, z: number) => void
+  private rowT = 0
+  private rowSide = 1
+  /** the push last sent, in tenths (NaN: none), and when */
+  private pushX = NaN
+  private pushZ = NaN
+  private pushAt = 0
 
   /** on a cart or off it: off, the player stands up beside it */
   private ride(mobId: number | null) {
     const was = this.riding
     this.riding = mobId
-    if (mobId === null) {
-      this.control.riding = null
-      if (was !== null) {
-        const b = this.control.body
-        this.control.teleport(b.x, b.y + 0.7, b.z)
-      }
-      this.ridePush(null)
+    if (mobId !== null) {
+      if (this.mobSnapshot(String(mobId))?.type !== MobType.boat) return
+      if (this.control.flying) this.control.setFlying(false)
+      // (the jump or sneak key still down from getting in must not get out again)
+      this.control.keys.jump = this.control.keys.sneak = false
+      this.onBoard?.()
+      return
     }
+    const boat = !!this.control.riding?.boat
+    this.letGo()
+    if (was === null) return
+    const b = this.control.body
+    if (!boat) this.control.teleport(b.x, b.y + 0.7, b.z)
+    else if (!this.ashore(b.x, b.y - BOAT_SEAT, b.z)) this.control.teleport(b.x, b.y - BOAT_SEAT + 0.5, b.z)
   }
 
-  /** the push on the cart one rides (sent when it changes) */
+  /** nothing is ridden any more */
+  private letGo() {
+    this.riding = null
+    this.control.riding = null
+    this.ridePush(null)
+  }
+
+  /** out of the boat at (x, y, z) onto the nearest dry spot within reach; false: water all round */
+  private ashore(x: number, y: number, z: number) {
+    const get = (cx: number, cy: number, cz: number) => this.terrain.getBlock(cx, cy, cz)
+    const fy = Math.floor(y)
+    let best = 2.4 * 2.4
+    let sx = 0
+    let sy = -1
+    let sz = 0
+    for (let cx = Math.floor(x) - 2; cx <= Math.floor(x) + 2; cx++)
+      for (let cz = Math.floor(z) - 2; cz <= Math.floor(z) + 2; cz++) {
+        const d = (cx + 0.5 - x) ** 2 + (cz + 0.5 - z) ** 2
+        if (d >= best || !this.mayEdit(cx, cz)) continue
+        for (let cy = fy + 2; cy >= fy; cy--)
+          if (SOLID[get(cx, cy - 1, cz)] && !SOLID[get(cx, cy, cz)] && !LIQUID[get(cx, cy, cz)] && !SOLID[get(cx, cy + 1, cz)]) {
+            best = d
+            sx = cx
+            sy = cy
+            sz = cz
+            break
+          }
+      }
+    if (sy < 0) return false
+    this.control.teleport(sx + 0.5, sy, sz + 0.5)
+    return true
+  }
+
+  /** the boat the player sits in: looked past, so blocks can be built and dug over its side */
+  private ownBoat() {
+    return this.riding !== null && this.control.riding?.boat ? String(this.riding) : undefined
+  }
+
+  /** the push on what one rides (sent when it changes by a tenth, at most every PUSH_GAP_MS; letting go at once) */
   private ridePush(push: [number, number] | null) {
     if (!this.online) return
-    const k = push ? `${push[0].toFixed(1)},${push[1].toFixed(1)}` : ''
-    if (k === this.pushSent) return
-    this.pushSent = k
+    const x = push ? Math.round(push[0] * 10) + 0 : NaN
+    const z = push ? Math.round(push[1] * 10) + 0 : NaN
+    if (Object.is(x, this.pushX) && Object.is(z, this.pushZ)) return
+    const now = performance.now()
+    if (push && !Number.isNaN(this.pushX) && now - this.pushAt < PUSH_GAP_MS) return
+    this.pushX = x
+    this.pushZ = z
+    this.pushAt = now
     this.network.sendRide(push)
   }
 
-  /** a cart item onto the rail at (x, y, z) */
+  /** a cart item onto the rail, or a boat onto the water, at (x, y, z) */
   placeCart(x: number, y: number, z: number) {
     if (this.online) this.predict(() => {}, seq => this.network.sendCart(seq, x, y, z))
   }
@@ -258,7 +324,7 @@ export default class GameWorld {
 
   /** a Build Ground world (sim/ground.ts): the lobby, the gate and the one ground the whole room builds on */
   get ground() {
-    return (this.online || this.local) && this.terrain.genVersion === GEN_GROUND
+    return (this.online || this.local) && isGroundGen(this.terrain.genVersion)
   }
   /** may the player build, break or use things at column (x, z)? In Build Ground only on the ground (anyone's), once in the room */
   mayEdit(x: number, z: number) {
@@ -354,6 +420,7 @@ export default class GameWorld {
       def.ai === 'townsfolk' ||
       (type === 20 && held === 'gilded_apple') ||
       def.ai === 'cart' ||
+      def.ai === 'boat' ||
       !!(flags & FLAG_TAMED)
     if (!relevant || !this.online) return false
     // the server decides (the inventory comes back with its answer)
@@ -614,10 +681,18 @@ export default class GameWorld {
       const s = this.renderer.smoothed.get(String(this.riding))
       if (s) {
         // one seat object, moved each frame (not a new one per frame); a horse's saddle sits higher than a cart's seat
-        const seat = (this.control.riding ??= { x: 0, y: 0, z: 0 })
+        // (0.35: what the control lifts a rider standing in a cart); a boat's rider sits
+        const seat = (this.control.riding ??= { x: 0, y: 0, z: 0, boat: false })
+        seat.boat = s.type === MobType.boat
         seat.x = s.x
-        seat.y = s.y + (s.type === 33 ? 0.62 : 0)
+        seat.y = s.y + (seat.boat ? BOAT_SEAT - 0.35 : s.type === MobType.horse ? 0.62 : 0)
         seat.z = s.z
+        // the oars dip in turn, left and right
+        if (seat.boat && s.speed > 1 && (this.rowT -= delta) <= 0) {
+          this.rowT = 0.42
+          this.rowSide = -this.rowSide
+          this.onRow?.(s.x + Math.cos(s.ry) * this.rowSide * 1.5, s.y + 0.3, s.z - Math.sin(s.ry) * this.rowSide * 1.5)
+        }
       }
     }
     const room = this.network.room

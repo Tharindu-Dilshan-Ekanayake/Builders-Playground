@@ -98,6 +98,17 @@ export const BALANCE = {
     /** most carts per world */
     limit: 64
   },
+  boats: {
+    /** the oars' push (blocks / s²) against the water's drag (share per second): about 6 blocks a second; on land it only shuffles */
+    push: 9,
+    drag: 1.5,
+    dragLand: 5,
+    /** how fast the bow comes round (radians / s); how hard running water carries it (blocks / s²) */
+    turn: 3.4,
+    current: 3,
+    /** most boats per world: one drawing's worth (client/src/mobs/index.ts MAX_PER_TYPE) */
+    limit: 24
+  },
   shrines: {
     /** a star beacon's reach: base + per pyramid level (blocks); its effect lasts base + per level (s) */
     beaconRange: 10,
@@ -127,6 +138,8 @@ export const checkBalance = (): string[] => {
   if (chances.some(c => c > 1)) errors.push('balance: chances must be within 0..1')
   if (BALANCE.circuits.step < 0.02 || BALANCE.circuits.step > 1) errors.push('balance: circuits.step must be within 0.02..1 s')
   if (BALANCE.carts.maxSpeed > 20) errors.push('balance: carts.maxSpeed above 20 outruns chunk loading')
+  if (BALANCE.boats.push / BALANCE.boats.drag > 12) errors.push('balance: a boat above 12 blocks / s outruns chunk loading')
+  if (BALANCE.boats.limit > 24) errors.push('balance: more than 24 boats breaks the per-model instance budget')
   if (BALANCE.creatures.maxHostile + BALANCE.creatures.maxPassive > 64) errors.push('balance: more than 64 wandering creatures breaks the per-model instance budget')
   if (BALANCE.creatures.hostilePerWorld + BALANCE.creatures.maxPassive > 64) errors.push('balance: more than 64 creatures in a world breaks the per-model instance budget')
   if (BALANCE.creatures.hostilePerWorld < BALANCE.creatures.maxHostile) errors.push('balance: hostilePerWorld must be at least maxHostile')

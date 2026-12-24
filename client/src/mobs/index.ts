@@ -11,7 +11,7 @@ import DroppedBlocks, { isCubeItem } from './droppedBlocks'
 import * as THREE from 'three'
 import { buildMobModel, MOB_MODELS, modelKey } from './models'
 import { getItem } from '../items'
-import { FLAG_BABY, FLAG_CURING, FLAG_LOVE, FLAG_SITTING, MOB_DEFS, VARIANT_GRAZE, mobFlags, mobVariant, type Mob } from '../../../server/src/sim/mobs.ts'
+import { FLAG_BABY, FLAG_CURING, FLAG_LOVE, FLAG_SITTING, MOB_DEFS, MobType, VARIANT_GRAZE, mobFlags, mobVariant, type Mob } from '../../../server/src/sim/mobs.ts'
 import { XP_ORB } from '../../../server/src/sim/xp.ts'
 import { Track, type Pose } from '../network/interp'
 import { frameNow, uploadFirst } from '../utils'
@@ -65,6 +65,8 @@ export type MobSnapshot = {
   flags?: number
   /** townsfolk: profession + 1 (low 4 bits), level - 1 (sim/mobs.ts mobVariant) */
   v?: number
+  /** who rides it (a cart, a horse, a boat): '' = nobody */
+  rider?: string
 }
 /** what a mob sound is for */
 export type MobSound = 'idle' | 'hurt' | 'fuse'
@@ -296,6 +298,11 @@ export default class MobRenderer {
       if (keys.length) setTimeout(step, 0)
     }
     step()
+  }
+
+  /** build one creature's model ahead (its shader is then compiled with the rest while loading) */
+  prepare(type: number) {
+    this.model(String(type))
   }
 
   warmModels(may: (idle?: IdleDeadline) => boolean = () => true) {
@@ -574,12 +581,15 @@ export default class MobRenderer {
     const dt = this.dt
     const moved = Math.hypot(s.x - px, s.z - pz)
     s.speed += (moved / dt - s.speed) * Math.min(1, dt * 8)
-    s.phase += moved * 4.2
+    // (a boat's oars: a stroke every few blocks)
+    const isBoat = type === MobType.boat
+    s.phase += moved * (isBoat ? 1.3 : 4.2)
     s.vy += ((s.y - py) / dt - s.vy) * Math.min(1, dt * 10)
 
     dummy.position.set(s.x, s.y, s.z)
     // a hollow townsperson being cured shakes
-    dummy.rotation.set(0, s.ry, flags & FLAG_CURING ? Math.sin(this.now * 0.05) * 0.08 : 0)
+    // a boat rocks a little
+    dummy.rotation.set(0, s.ry, flags & FLAG_CURING ? Math.sin(this.now * 0.05) * 0.08 : isBoat ? Math.sin(this.now * 0.0014 + s.phase * 0.5) * 0.025 : 0)
     // a boomer swells while its fuse burns; babies are half size; gloops squash and stretch
     const k = (m.fuse > 0 ? 1 + m.fuse * 0.3 : 1) * (flags & FLAG_BABY ? 0.5 : 1)
     if (type === 10 || type === 11) {
@@ -597,7 +607,8 @@ export default class MobRenderer {
     }
     const walk = this.walks[mk].array as Float32Array
     walk[i * 4] = s.phase
-    walk[i * 4 + 1] = flags & FLAG_SITTING ? 0 : Math.min(1, s.speed / 2.5)
+    // (an empty boat's oars rest)
+    walk[i * 4 + 1] = flags & FLAG_SITTING || (isBoat && !m.rider) ? 0 : Math.min(1, s.speed / 2.5)
     // a grazing sheep, cow, pig, deer or horse (or a wolf at its meat) bows its head (eased down and up) and chews (a little nod while it is down);
     // a chicken pecks instead: quick dips to the grass and half way back up, each bird to its own beat
     const grazing = (type === 5 || type === 3 || type === 4 || type === 6 || type === 7 || type === 8 || type === 33 || type === 34) && variant & VARIANT_GRAZE ? 1 : 0
@@ -774,12 +785,14 @@ export default class MobRenderer {
   }
 
   /** Mob id under a ray (within `maxDistance`), or null. */
-  pick(raycaster: THREE.Raycaster, maxDistance: number): string | null {
-    const hits = raycaster.intersectObjects(this.mobMeshes)
-    const hit = hits[0]
-    if (!hit || hit.distance > maxDistance || hit.instanceId === undefined) return null
-    const key = hit.object.userData.key as string
-    return this.ids[key]?.[hit.instanceId] || null
+  pick(raycaster: THREE.Raycaster, maxDistance: number, except?: string): string | null {
+    for (const hit of raycaster.intersectObjects(this.mobMeshes)) {
+      if (hit.distance > maxDistance || hit.instanceId === undefined) return null
+      const key = hit.object.userData.key as string
+      const id = this.ids[key]?.[hit.instanceId] || null
+      if (id === null || id !== except) return id
+    }
+    return null
   }
 
   /** an arrow flies from -> to; t = flight seconds (a player's arrow: it arcs under gravity) */

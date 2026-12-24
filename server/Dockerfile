@@ -1,4 +1,4 @@
-# Build A Fort game server for Boxity Legion hosting (game id: build-a-fort).
+# Builders Playground game server for Boxity Legion hosting (game id: builders-playground).
 #
 #   - listens on $PORT (Legion injects it; 2567 when run by hand)
 #   - GET /health answers 200 at once (the readiness / liveness probes)
@@ -7,8 +7,8 @@
 #     and gives its world back, then the process exits; browsers resolve again and rejoin the new pod
 #   - MONGODB_URI (injected, one database per game + channel) is the world store
 #
-# Build from this folder:  docker build -t build-a-fort-server ./server
-# Run by hand:              docker run -p 2567:2567 -e MONGODB_URI=... build-a-fort-server
+# Build from this folder:  docker build -t builders-playground-server ./server
+# Run by hand:              docker run -p 2567:2567 -e MONGODB_URI=... builders-playground-server
 
 FROM node:24-alpine AS build
 WORKDIR /app

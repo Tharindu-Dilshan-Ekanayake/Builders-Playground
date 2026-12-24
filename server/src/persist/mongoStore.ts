@@ -30,6 +30,7 @@ import {
   type QueueEntry,
   type Store,
   type WorldRecord,
+  type WorldMode,
   type WorldSummary
 } from './types.ts'
 import { worldDifficultyOf, worldModeOf } from './types.ts'
@@ -170,6 +171,8 @@ export class MongoStore implements Store {
     await chests.createIndex({ w: 1 })
     const worlds = db.collection<WorldDoc>('mc_worlds')
     await worlds.createIndex({ lastActiveAt: -1 })
+    // (the list of every public map: api/menu.ts browse)
+    await worlds.createIndex({ mode: 1, lastActiveAt: -1 })
     await worlds.createIndex({ leaseRoom: 1 }, { sparse: true })
     await worlds.createIndex({ leaseUntil: 1 })
     const players = db.collection<PlayerDoc>('mc_players')
@@ -368,7 +371,7 @@ export class MongoStore implements Store {
   async setOnline(worldId: string, owner: string, online: number, leftAt?: number) {
     await this.worlds.updateOne(
       { _id: worldId, leaseOwner: owner },
-      { $set: { online }, ...(leftAt ? { $push: { leaves: { $each: [leftAt], $slice: -10 } } } : {}) }
+      { $set: { online, ...(online ? { lastActiveAt: Date.now() } : {}) }, ...(leftAt ? { $push: { leaves: { $each: [leftAt], $slice: -10 } } } : {}) }
     )
   }
 
@@ -385,6 +388,14 @@ export class MongoStore implements Store {
     const now = Date.now()
     const out: WorldSummary[] = []
     const cursor = this.worlds.find({ lastActiveAt: { $gte: since }, seed: { $exists: true } }, { projection: SUMMARY_FIELDS }).sort({ lastActiveAt: -1 }).limit(limit)
+    for await (const d of cursor) out.push(summaryOf(d, now))
+    return out
+  }
+
+  async publicWorlds(mode: WorldMode, limit: number) {
+    const now = Date.now()
+    const out: WorldSummary[] = []
+    const cursor = this.worlds.find({ mode, private: { $ne: true }, seed: { $exists: true } }, { projection: SUMMARY_FIELDS }).sort({ lastActiveAt: -1 }).limit(limit)
     for await (const d of cursor) out.push(summaryOf(d, now))
     return out
   }

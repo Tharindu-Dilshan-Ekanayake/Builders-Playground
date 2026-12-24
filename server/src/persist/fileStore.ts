@@ -32,6 +32,7 @@ import {
   type QueueEntry,
   type Store,
   type WorldRecord,
+  type WorldMode,
   type WorldSummary
 } from './types.ts'
 import { worldDifficultyOf, worldModeOf } from './types.ts'
@@ -378,6 +379,7 @@ export class FileStore implements Store {
       const f = await this.read<WorldFile>(path)
       if (!f || f.leaseOwner !== owner || (f.online === online && !leftAt)) return
       f.online = online
+      if (online) f.lastActiveAt = Date.now()
       if (leftAt) f.leaves = [...(f.leaves ?? []), leftAt].slice(-10)
       await this.write(path, f)
     })
@@ -653,6 +655,17 @@ export class FileStore implements Store {
       return (await this.allWorlds())
         .map(([id, f]) => summaryOf(id, f, now))
         .filter(w => w.lastActiveAt >= since)
+        .sort((a, b) => b.lastActiveAt - a.lastActiveAt)
+        .slice(0, limit)
+    })
+  }
+
+  publicWorlds(mode: WorldMode, limit: number) {
+    return this.serial(async () => {
+      const now = Date.now()
+      return (await this.allWorlds())
+        .map(([id, f]) => summaryOf(id, f, now))
+        .filter(w => !w.private && w.mode === mode)
         .sort((a, b) => b.lastActiveAt - a.lastActiveAt)
         .slice(0, limit)
     })

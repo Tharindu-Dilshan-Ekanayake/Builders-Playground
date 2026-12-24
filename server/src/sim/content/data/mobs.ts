@@ -72,6 +72,8 @@ export const MOBS: MobData[] = [
   ...TOWNSFOLK_MOBS,
   // content phase 11: carts
   ...CIRCUIT_MOBS,
+  // a boat: a thing players put on the water and ride (sim/boats.ts); three hits break it back into its item
+  { type: 35, xp: 0, name: 'Boat', hostile: false, health: 3, speed: 6, width: 1.4, height: 0.6, attack: 0, undead: false, loot: 'mobs/boat', ai: 'boat' },
   // content phase 12: the voidstalker, the Void Wyrm, the Ashen Revenant
   ...DRIFT_MOBS
 ]

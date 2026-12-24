@@ -20,7 +20,8 @@
 who wants W05 can be sent to a pod that does not run W05. There, `joinOrCreate` tries to open a
 second W05 room, the lease refuses it, and the player gets
 "world W05 is open on another server". The game retries after 1, 2 and 4 s (each retry resolves a
-new endpoint), then shows "Your world is busy on another server, retrying..." with a countdown; it
+new endpoint; since 2026-12-24 it first looks the map up in the room directory and joins it on its own pod,
+`joinOnItsPod`; private maps are not listed there), then shows "Your world is busy on another server, retrying..." with a countdown; it
 keeps trying every 10 s and has Retry and Cancel buttons.
 With one pod this never happens; with several it can happen to anyone whose world is already
 open elsewhere.
@@ -62,6 +63,7 @@ run the world and get the "busy on another server" retries.
 The multiplayer menu (My Worlds, Browse, private rename / pin, Join Friend lookup) calls the
 game server over HTTP at `https://<hostingId>.host.bloxity.io/api/...`, as the guide allows
 ("keep <id>.host.bloxity.io for HTTP only: auth, API calls, webhooks"). Any pod can answer: the
-data is in MongoDB. **Question: what is the HTTP base on stage / dev (pages on
-`<id>.dev.play.bloxity.io`)? Should the client take it from `Legion.SDK.environment()`?** The
-client builds it in one place (`client/src/network/api.ts`, `apiBase()`).
+data is in MongoDB. Answered by the
+hosting docs (2026-12-24): the dev channel's is `https://<hostingId>.dev.host.bloxity.io`, used by pages on
+`<id>.dev.play.bloxity.io` (`client/src/network/api.ts`, `hostedApi()`). Stage's is taken to be named as its
+matchmaker is (play.X -> host.X); not checked yet.

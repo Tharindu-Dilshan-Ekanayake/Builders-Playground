@@ -9,7 +9,7 @@ import {
 import { sanitizeEquipped, sanitizeProportions } from '../bloxity/equipped.ts'
 import { VoxelWorld, chunkKey, chunkOf, packChunkSet } from '../sim/voxel.ts'
 import { GameSession } from '../sim/session.ts'
-import { GEN_GROUND, GEN_LATEST, GEN_VOID, findWorldSpawn, generateChunk, spawnSpot } from '../sim/worldgen.ts'
+import { GEN_GROUND, GEN_LATEST, GEN_VALLEY, GEN_VOID, findWorldSpawn, generateChunk, isGroundGen, spawnSpot } from '../sim/worldgen.ts'
 import { LAYOUT_SPAN, LOBBY_SPAWN, ROOM_SEATS, STARTER_HOTBAR, chunkInLayout } from '../sim/ground.ts'
 import Inventory, { HOTBAR_SIZE, applyInvOp, type InvOp, type ItemStack } from '../sim/inventory.ts'
 import { ACT_MASK, CHUNK, EYE_HEIGHT, HEIGHT } from '../sim/constants.ts'
@@ -168,7 +168,7 @@ type PlayerData = {
   raidSent?: string
   /** the boss bar last sent (JSON; '' = none) */
   bossSent?: string
-  /** content phase 11: riding a cart and pushing it the way they look (x, z), or not */
+  /** content phase 11: riding a cart, a horse or a boat and pushing it (x, z), or not */
   push?: [number, number]
   lastPlayedBase: number
   /** last input (moving, looking, mining...): idle players are kicked to free the seat */
@@ -282,7 +282,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
   }
   /** a Build Ground world (the lobby, the gate and one ground the whole room builds on: sim/ground.ts) */
   private get groundWorld() {
-    return this.state.gen === GEN_GROUND
+    return isGroundGen(this.state.gen)
   }
   /** the players this world seats: Build Ground's ROOM_SEATS, older worlds MAX_ONLINE */
   private get seatCap() {
@@ -991,16 +991,17 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       this.ack(client, pd, msg.seq)
     },
 
-    // content phase 11: a cart item used on a rail
+    // content phase 11: a cart item used on a rail; a boat put on the water
     cart: (client: Client, msg: UseMessage) => {
       this.active(client)
       const p = this.simPlayer(client)
       const pd = this.players.get(client.sessionId)
       if (!p || !pd || !msg) return
-      this.session.placeCart(p, Number(msg.x), Number(msg.y), Number(msg.z), pd.inv)
+      const why = this.session.placeCart(p, Number(msg.x), Number(msg.y), Number(msg.z), pd.inv)
+      if (typeof why === 'string') client.send('chat', { from: '', name: '', text: why } satisfies ChatLine)
       this.ack(client, pd, msg.seq)
     },
-    // a rider pushing the cart the way they look (or letting go)
+    // a rider pushing the cart or horse the way they look, or rowing (or letting go)
     ride: (client: Client, msg: RideMessage) => {
       const pd = this.players.get(client.sessionId)
       if (!pd || !msg) return
@@ -1172,6 +1173,11 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         savedIsles = rec.oneblock ?? null
         chunks = await this.store.loadChunks(id)
         chests = await this.store.loadChests(id)
+        // a flat ground nobody has built on yet: the valley, like every new map (one with builds stays flat)
+        if (gen === GEN_GROUND && !chunks.length) {
+          gen = GEN_VALLEY
+          this.worldDirty = true
+        }
         this.meta = { publicName: rec.publicName || id, creator: rec.creator ?? null, createdAt: rec.createdAt ?? rec.updatedAt, lastActiveAt: rec.lastActiveAt ?? rec.updatedAt, inviteCode: rec.inviteCode, private: !!rec.private, mode: worldModeOf(rec.mode), difficulty: worldDifficultyOf(worldModeOf(rec.mode), rec.difficulty) }
         // worlds made before invite codes get theirs now
         if (!this.meta.inviteCode) {
@@ -1192,8 +1198,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         this.worldDirty = true
         // One Block: the void (every player's island is made as they come)
         if (this.meta.mode === 'oneblock') gen = GEN_VOID
-        // Build Ground: the lobby, the gate and the one big ground
-        if (this.meta.mode === 'plots') gen = GEN_GROUND
+        // Build Ground: the lobby, the gate and the valley
+        if (this.meta.mode === 'plots') gen = GEN_VALLEY
       }
     } catch (e) {
       if (e instanceof WorldUnavailable) throw e
@@ -1207,12 +1213,11 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     this.state.gen = gen
     this.state.mode = this.creative ? 1 : gen === GEN_VOID ? 2 : 0
     // Build Ground: nobody can hurt anybody, no creatures come (sim/session.ts ground)
-    this.state.peaceful = this.meta.difficulty === 'peaceful' || gen === GEN_GROUND
+    this.state.peaceful = this.meta.difficulty === 'peaceful' || isGroundGen(gen)
     // (the ground's build is the room's: saved with the world like any world's edits)
-    if (gen === GEN_GROUND) savedMobs = null
     this.world = new VoxelWorld(seed, { generate: generateChunk, maxChunks: 1024, gen: { version: gen } })
     // (a ground saved when it was bigger: edits now out in the sky are left out)
-    for (const c of chunks) if (gen !== GEN_GROUND || chunkInLayout(c.cx, c.cz)) this.world.setChunkEdits(c.cx, c.cz, c.packed)
+    for (const c of chunks) if (!isGroundGen(gen) || chunkInLayout(c.cx, c.cz)) this.world.setChunkEdits(c.cx, c.cz, c.packed)
     // edits reach players as 'block' messages (session onBlock) and as chunk replies, not as room state
     this.world.onEdit = (x, _y, z) => {
       this.dirtyChunks.add(chunkKey(Math.floor(x / CHUNK), Math.floor(z / CHUNK)))
@@ -1325,9 +1330,9 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     if (savedSky) this.session.sky = cleanSkyClock(savedSky, this.session.time)
     this.session.creative = this.creative
     // Build Ground: only the ground changes (before the knobs: no creatures in a ground world)
-    this.session.ground = gen === GEN_GROUND
+    this.session.ground = isGroundGen(gen)
     // Peaceful: set before any mob is loaded, so saved monsters never come back
-    this.session.peaceful = this.meta.difficulty === 'peaceful' || gen === GEN_GROUND
+    this.session.peaceful = this.meta.difficulty === 'peaceful' || isGroundGen(gen)
     // the spawn guard: a player who just (re)spawned cannot be hurt by other players for a moment
     this.session.canBeHit = id => Date.now() >= (this.players.get(id)?.protectUntil ?? 0)
     // Boxity events: the world's rules follow the knobs (rewards, spawns, crops, stars); everyone in it is told of a change
@@ -1341,7 +1346,10 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     // planted crops keep growing after a restart
     this.session.loadCrops(this.world.chunkEdits)
     // fed, bred and tamed animals come back where they were
-    if (savedMobs) this.session.sim.load(savedMobs)
+    // (Build Ground: its carts and boats, nothing alive)
+    if (isGroundGen(gen)) this.session.sim.loadThings(savedMobs)
+    else if (savedMobs) this.session.sim.load(savedMobs)
+    this.savedMobs = this.mobsJSON().length
     // One Block: the players' islands (their blocks are edits, loaded above)
     if (gen === GEN_VOID) this.session.loadOneBlock(savedIsles)
     if (furnaces.length) {
@@ -1415,6 +1423,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         }
       }
       if (ok) {
+        const mobs = this.mobsJSON()
         ok = await this.store.saveWorld(this.worldId, this.owner, {
           seed: this.state.seed,
           gen: this.state.gen || 1,
@@ -1422,7 +1431,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
           ...(skyPlain(this.session.sky) ? {} : { sky: this.session.sky }),
           furnaces: this.session.furnaces.toJSON(),
           signs: this.session.signs.toJSON(),
-          mobs: this.groundWorld ? [] : this.session.sim.toJSON(),
+          mobs,
           ...(this.session.oneBlock ? { oneblock: this.session.oneBlockJSON() } : {}),
           updatedAt: Date.now(),
           version: 2,
@@ -1430,6 +1439,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
           lastActiveAt: this.clients.length > 0 ? Date.now() : this.meta.lastActiveAt
         })
         if (this.clients.length > 0) this.meta.lastActiveAt = Date.now()
+        if (ok) this.savedMobs = mobs.length
       }
       if (!ok) {
         console.error(`[world] ${this.worldId} lease lost, not saved`)
@@ -1472,8 +1482,14 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     }
   }
 
+  /** what is saved of the simulation's mobs, and how many the last save had (the last boat gone is a change too) */
+  private mobsJSON() {
+    return this.groundWorld ? this.session.sim.thingsJSON() : this.session.sim.toJSON()
+  }
+  private savedMobs = 0
+
   private async saveAll(force: boolean) {
-    if (force || this.worldDirty || this.session.sim.toJSON().length > 0) await this.saveWorld()
+    if (force || this.worldDirty || this.savedMobs > 0 || this.mobsJSON().length > 0) await this.saveWorld()
     for (const [sid, pd] of this.players) if (force || pd.saveDirty) await this.savePlayer(sid, pd)
   }
 
@@ -1845,10 +1861,9 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       seatHeld = true
       if (key && waiting.some(e => e.key === key)) void this.store?.queueRemove(this.worldId, key).catch(() => undefined)
       // an inactive world becomes active again once a member is in
-      if ((this.meta.lastActiveAt ?? now) < now - ACTIVE_MS) {
-        this.meta.lastActiveAt = now
-        this.worldDirty = true
-      }
+      if ((this.meta.lastActiveAt ?? now) < now - ACTIVE_MS) this.worldDirty = true
+      // (the list of all maps goes by it: a map somebody just came to is among its first)
+      this.meta.lastActiveAt = now
     }
     // a guest's progress that became this account's: the key it was kept under (its island goes with it)
     let carried: string | null = null

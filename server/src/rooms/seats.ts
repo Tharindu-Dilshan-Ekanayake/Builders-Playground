@@ -7,7 +7,8 @@
  * - Member: played MEMBER_SECONDS in the world, joined with the creator's invite code, or made it.
  * - A full world has a queue: members first, then whoever came first. When a seat frees up the
  *   next player gets an offer held for QUEUE_OFFER_MS; they join themselves (matchmaker, world id).
- * - Worlds nobody played in for ACTIVE_MS are inactive: not in Browse or Quick Play, members only.
+ * - Worlds nobody played in for ACTIVE_MS are inactive: not in Quick Play, members only. Build Ground maps
+ *   are the exception: Browse lists every public one and anybody may join it, however old it is.
  */
 import type { PlayerRecord } from '../persist/index.ts'
 export { QUEUE_STALE_MS } from '../persist/types.ts'
